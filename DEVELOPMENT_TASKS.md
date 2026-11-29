@@ -1795,4 +1795,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **修复**：新增 `attrTranslated` 记录翻译值；restore 只在「当前值===翻译值」时恢复原始中文；en 扫描始终把原始值更新为最新中文（React 更新后同步），跳过已是翻译值的属性。
 - **打点**：`railCollapsed` 变化 + 折叠按钮点击 + `⌘B` 快捷键 + cmdk 折叠动作（区分「按钮点击未生效」vs「setState 后样式未变」）。
 - **验证**：vitest 161/161（新增 X10-176 aria 防回归）；tsc；build；Playwright 重放首次复现场景：切回中文后 aria=「折叠侧栏」（修复前错位「展开侧栏」），0 console 错误。
-- **状态**：commit `ffa886c` 已提交，并入 v0.4.48-beta。**待用户升级实测**：侧边栏展开/收起是否正常；若仍异常，导出运行日志（railCollapsed/折叠点击打点）精确定位。
+- **状态**：✅ **已发版 v0.4.48-beta（2026-11-29 16:28:58Z）**。commit `ffa886c`（代码）+ `55932fd`（版本/文档/台账）已推送 main；tag `v0.4.48-beta`（annotated）解引用指向 `55932fd`（发版时 HEAD，非幽灵）。CI run `46282672567` completed success；Release `462491373`，34 assets 全齐，latest.json version=0.4.48，四平台 url/signature 齐全，notes 以 `## 修复` 开头。**后续待用户升级实测**：侧边栏展开/收起是否正常（aria 错位已修）；若仍异常，导出运行日志（railCollapsed/折叠点击打点）精确定位。
