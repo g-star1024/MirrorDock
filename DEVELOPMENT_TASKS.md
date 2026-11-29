@@ -1786,4 +1786,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - App：设置中心新增「运行日志」组与卡（打开目录/打开文件/刷新）+ `openView`/locale/`checkForUpdates` 打点；`get_log_dir` 类型守卫。
   - 清理：INLINE 移除 4 处误把 JS 模板表达式（`${apks.length > 1 ?` 等）当文案的死条目（X10-174 扫描污染），加静态断言防复发。
 - **验证**：vitest 160/160（新增 logging.test.ts 3 例 + i18n INLINE/PHRASES 无 `${` 污染断言）；tsc；build；`cargo check`；`cargo metadata --locked`；Playwright 真实浏览器日志卡渲染正常 + 0 console 错误 + 无后端时刷新按钮正确禁用。
-- **状态**：commit `b0744e8` 已推送 main，并入 v0.4.47-beta。**待用户升级实测**：导出运行日志定位侧边栏无反应（若复现）；日志卡验证写文件链路（CI 构建 + 真机确认）。
+- **状态**：✅ **已发版 v0.4.47-beta（2026-11-29 15:39:48Z）**。commit `b0744e8`（代码）+ `a6c0107`（版本/文档/台账）已推送 main；tag `v0.4.47-beta`（annotated）解引用指向 `a6c0107`（发版时 HEAD，非幽灵）。CI run `46278523159` completed success；Release `462458212`，34 assets 全齐，latest.json version=0.4.47，四平台 url/signature 齐全，notes 以 `## 修复与增强` 开头。**后续待用户升级实测**：导出运行日志定位侧边栏无反应（若复现）；日志卡验证写文件链路（真机确认）。
