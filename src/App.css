@@ -1331,6 +1331,10 @@ ol.wireless-steps.steps > li.step-line { font-size: 13px; }
 /* <1200px：右栏收起；<1000px：右栏不渲染由 JSX 控制，网格降两列 */
 @media (max-width: 1200px) {
   .app-shell, .workspace { grid-template-columns: 220px minmax(0, 1fr) !important; }
+  /* X10-177：rail-collapsed 也必须保持 !important，否则被上面 220px 覆盖，
+     窄窗口（≤1200px）侧边栏永远无法收起（用户实测「无法收起/展开」根因）。 */
+  .app-shell.rail-collapsed .workspace { grid-template-columns: 56px minmax(0, 1fr) !important; }
+  .app-shell.rail-collapsed .workspace:has(.right-rail) { grid-template-columns: 56px minmax(0, 1fr) !important; }
   .right-rail { display: none; }
 }
 @media (max-width: 1000px) {
@@ -1720,6 +1724,9 @@ h2 { font-size: var(--fs-16); }
 /* 响应式断点同步 */
 @media (max-width: 1200px) {
   .app-shell, .workspace { grid-template-columns: 232px minmax(0, 1fr) !important; }
+  /* X10-177：rail-collapsed 保持 !important，避免被上面 232px 覆盖（窄窗口侧栏无法收起）。 */
+  .app-shell.rail-collapsed .workspace { grid-template-columns: 56px minmax(0, 1fr) !important; }
+  .app-shell.rail-collapsed .workspace:has(.right-rail) { grid-template-columns: 56px minmax(0, 1fr) !important; }
   /* X10-153：情境右栏 <1200px 隐藏（对齐预览 @media max-width:1199px .ctx） */
   .right-rail { display: none; }
 }
