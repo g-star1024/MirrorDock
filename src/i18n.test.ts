@@ -168,4 +168,27 @@ describe("interface language", () => {
     expect(c).toBe(1);
     expect(span.textContent).toBe("Unknown");
   });
+
+  it("translates X10-174 template fragments precisely (空格/顺序正确)", () => {
+    // 这些是含变量的运行时完整文本，验证 PHRASES 前缀 + INLINE 片段精确匹配
+    // （键含正确前导空格、值单空格、长片段在前，不破坏用户数据）。
+    const cases: [string, string][] = [
+      ["全部截图：2/3 台成功", "All screenshots: 2/3 succeeded"],
+      ["全部截图结束：2/3 台成功，保存在「图片 / MirrorDock」。", "All screenshots done: 2/3 succeeded, saved to Pictures / MirrorDock."],
+      ["确定在手机上卸载「微信」）吗？卸载后无法恢复；系统预装应用无法卸载。", "Uninstall “微信”) cannot be recovered; system apps cannot be uninstalled."],
+      ["回放完成：共 5 步。", "Playback finished: 5 step(s)."],
+      ["第 3 步执行失败：权限被拒绝", "Step 3 failed: 权限被拒绝"],
+      ["已停止：前 2 步已执行，第 3 步及之后未执行。", "Stopped: the first 2 step(s) executed; step 3 and later steps were not executed."],
+      ["已把 5 个 APK 加入批量安装队列；到「批量安装」页选择手机后点「开始批量安装」。", "Added 5 APK(s) to the batch-install queue. Choose the phone on the Batch install page, then click Start batch install."],
+      ["发送到手机发送区：3 个文件发送到 小米14 的发送区（手机「下载 / MirrorDock」）。成功。", "Sent to the phone's send area: 3 file(s) to 小米14’s send area (Download / MirrorDock on the phone). succeeded."],
+      ["正在把 a.mp4 发送到 小米14 的发送区…", "Sending a.mp4 to 小米14’s send area…"],
+      ["批量安装结束：3 个成功，1 个失败：权限被拒", "Batch install done: 3 succeeded, 1 failed: 权限被拒"],
+      ["已上传 3 个文件到「下载」", "Uploaded 3 file(s) to “下载”"],
+      ["已重命名「a.txt」为「b.txt」", "Renamed “a.txt” to “b.txt”"],
+      ["批量安装：3 个 APK 加入队列", "Batch install: 3 APK(s) queued"],
+      ["已导出 com.example（3 个文件（含 split 拆分包），共 45.6 MB）到 /tmp/export。", "Exported com.example（3 files (split splits included), total 45.6 MB) to /tmp/export。"],
+      ["共 5 个文件，3 个已取回", "Total 5 files, 3 retrieved"],
+    ];
+    for (const [input, want] of cases) expect(translateText(input)).toBe(want);
+  });
 });
