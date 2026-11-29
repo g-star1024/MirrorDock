@@ -1063,6 +1063,38 @@ const EN_EXTRA_7: Record<string, string> = {
 };
 Object.assign(EN, EN_EXTRA_7);
 
+// X10-173 英文模式下仍显示中文的漏网文案（2026-11-29 用户截图反馈）。
+// 覆盖：侧栏「文件管理」、设备空态、结束全部、画面在（INLINE）、视频录制、
+// Android 设备、离线恢复建议、刷新设备控制、快捷键表头、按键测试面板、设备控制离线错误。
+const EN_EXTRA_8: Record<string, string> = {
+  // 侧栏 / 视图头
+  "文件管理": "File management",
+  "浏览手机公共存储 · 完整读写": "Browse phone shared storage · full read/write",
+  "上传到当前目录": "Upload to current directory",
+  // 多设备页空态
+  "未检测到设备。插上数据线并授权后，这里会显示真实设备。":
+    "No device detected. Connect the data cable and authorize to see real devices here.",
+  // 多设备页动作
+  "结束全部": "Stop all",
+  // 镜像控制：会话参数键值
+  "视频录制": "Video recording",
+  // 设备中心：已授权设备上下文行
+  "Android 设备": "Android device",
+  // 设备卡离线恢复建议（stateCopy.offline.detail）
+  "请拔下数据线后重新连接，保持手机解锁。":
+    "Unplug and replug the data cable to reconnect, keeping the phone unlocked.",
+  // 设备信息：设备控制动作
+  "刷新设备控制": "Refresh device controls",
+  // 键映射：全局快捷键表头
+  "快捷键": "Shortcut",
+  // 键映射：测试面板尾节点（前置 PHRASES + 变量）
+  "」。未映射的键不会发送。": "\". Unmapped keys are not sent.",
+  // 镜像会话离线 fallback（sessionErrorText 逗号版）
+  "手机当前处于离线状态，请重新插拔数据线或重新连接无线调试。":
+    "The phone is currently offline. Replug the data cable or reconnect wireless debugging.",
+};
+Object.assign(EN, EN_EXTRA_8);
+
 /**
  * 只在前缀位置替换的复合 UI 模板（含动态值，整段无法精确匹配）。
  * 刻意不做全文子串替换——设备名、文件名等用户数据可能恰好含常用中文词，
@@ -1103,6 +1135,9 @@ const PHRASES: Record<string, string> = {
   "总 ": "Total ",
   "已导出 ": "Exported ",
   "已生成 GIF：": "GIF created: ",
+  // X10-173 键映射测试面板：前缀 + 设备名变量 + 尾节点（EN_EXTRA_8）
+  "点这里获得焦点，然后按已映射的物理键——动作会通过 adb 注入到「":
+    "Focus here, then press a mapped physical key — the action is injected via adb into \"",
 };
 const PHRASE_KEYS = Object.keys(PHRASES).sort((a, b) => b.length - a.length);
 /** 只做整段/片段精确替换的安全词（不会出现在用户数据里）。 */
@@ -1127,21 +1162,36 @@ const INLINE: Record<string, string> = {
   "，共 ": ", total ",
   "）到 ": ") to ",
   "可用 ": "available ",
+  // X10-173 漏网文案的安全子串片段（独立文本节点，不误伤用户数据/整段已匹配项）
+  "画面在": "The picture appears in ",
+  "手机当前处于离线状态。": "The phone is currently offline.",
+  "请重新插拔数据线或重新连接无线调试，保持手机解锁后重试。":
+    "Replug the data cable or reconnect wireless debugging, keep the phone unlocked and try again.",
 };
+
+// 词典是模块级静态常量（测试不 mutate），按原文缓存翻译结果——分类页/设备列表
+// 有大量重复文案（"未知"、"已连接" 等），缓存命中可避免每次扫描重复做词典匹配。
+const translateCache = new Map<string, string>();
 
 export function translateText(text: string): string {
   if (!text || !/[一-龥]/.test(text)) return text;
-  if (EN[text] !== undefined) return EN[text];
+  const cached = translateCache.get(text);
+  if (cached !== undefined) return cached;
   let out = text;
-  for (const key of PHRASE_KEYS) {
-    if (out.startsWith(key)) {
-      out = PHRASES[key] + out.slice(key.length);
-      break;
+  if (EN[text] !== undefined) {
+    out = EN[text];
+  } else {
+    for (const key of PHRASE_KEYS) {
+      if (out.startsWith(key)) {
+        out = PHRASES[key] + out.slice(key.length);
+        break;
+      }
+    }
+    for (const [key, value] of Object.entries(INLINE)) {
+      if (out.includes(key)) out = out.split(key).join(value);
     }
   }
-  for (const [key, value] of Object.entries(INLINE)) {
-    if (out.includes(key)) out = out.split(key).join(value);
-  }
+  translateCache.set(text, out);
   return out;
 }
 
@@ -1177,6 +1227,9 @@ export function applyLocale(root: ParentNode, locale: Locale): number {
   while ((node = walker.nextNode())) {
     const value = node.nodeValue;
     if (!value || !value.trim()) continue;
+    // 已是上次翻译结果 → 跳过（避免回扫重复处理；React 若把该节点改回中文，
+    // nodeValue 会与上次翻译结果不同，不会误跳，保证不漏翻）。
+    if (textTranslated.get(node as Text) === value) continue;
     const next = translateText(value);
     if (next === value) continue;
     if (!textOriginals.has(node as Text)) textOriginals.set(node as Text, value);
@@ -1216,14 +1269,20 @@ export function useLocaleBridge(locale: Locale): void {
     if (!root) return;
     // 注意：不要用 requestAnimationFrame 调度——离线/后台 WKWebView 不跑 display link，
     // rAF 回调永远不会触发（X10-160 在真实 WKWebView 探针中实测踩到）。
-    let applying = false;
+    // 首次同步应用，保证初始语言立即生效。
+    applyLocale(root, locale);
+    // 后续用 queueMicrotask（非 display link，WKWebView 离线安全）合并同一渲染批次内的
+    // 所有 DOM 变更（React 多批提交 + applyLocale 改写 nodeValue 触发的 characterData），
+    // 一次渲染只做一次全量扫描，避免分类切换时 2~5 次重复扫描造成卡顿。
+    let scheduled = false;
     const apply = () => {
-      if (applying) return;
-      applying = true;
-      applyLocale(root, locale);
-      applying = false;
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        applyLocale(root, locale);
+      });
     };
-    apply();
     const observer = new MutationObserver(apply);
     observer.observe(root, {
       childList: true,
