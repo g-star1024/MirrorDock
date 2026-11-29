@@ -1775,3 +1775,15 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **关键**：写「代表性运行时完整文本」模拟测试（不猜），暴露并修复 INLINE 空格/顺序问题（` 台` 抢先破坏 ` 台成功`、`第 ` 误翻成 ` step `、键缺前导空格致双空格、裸 `」` 不配对）。
 - **验证**：i18n 12/12（X10-174 模板回归 15 用例）；运行时模拟 16 代表性模板 FAIL_COUNT=0（修复前 11 mismatch）；反向验证（移除新增条目→测试全红→还原→全绿）；vitest 156/156；build 通过；Playwright 真实浏览器 10 代表性模板全部翻译（unchanged=0）；扫描复检静态段未覆盖 334→15（均「已覆盖但扫描 trim 空格不匹配」误报，真未覆盖=0）。
 - **状态**：✅ **已发版 v0.4.46-beta（2026-11-29 13:34:56Z）**。commit `550b093` 已推送 main，并入 v0.4.46-beta（见 X10-173 状态行的发版详情）。
+
+## X10-175 设置中心运行日志 + 侧边栏卡顿定位打点（2026-11-29 深夜）
+- **用户报告**：v0.4.46 升级重启后点击侧边栏分类无反应，重启后恢复正常（首次启动时序问题）。用户要求「设置中心加日志功能，把所有运行日志存本地，然后看看咋回事」。
+- **诊断策略**：根因未 100% 定论（首次启动时序、依赖真机复现），不猜——用日志功能 + 关键路径打点，让用户升级后实测导出定位。
+- **交付**：
+  - 后端：`log_event`/`get_log_dir` 命令，追加写 `app_data_dir/logs/mirrordock.log`（5 MiB 轮转 `.1`，单行 8 KiB 兜底，尽力而为不抛回前端）。
+  - 前端：`src/logging.ts` 打点层（敏感词过滤/同内容去重/全局限流/长度截断 + console.error/warn 劫持 + window.onerror/unhandledrejection）；`main.tsx` 渲染前挂全局错误采集。
+  - i18n：`applyLocale` 单节点 `try/catch`（脏节点不中断整轮扫描）+ `useLocaleBridge` 挂载/卸载/慢扫描(>16ms)打点 + 日志卡文案 `EN_EXTRA_10`/PHRASES。
+  - App：设置中心新增「运行日志」组与卡（打开目录/打开文件/刷新）+ `openView`/locale/`checkForUpdates` 打点；`get_log_dir` 类型守卫。
+  - 清理：INLINE 移除 4 处误把 JS 模板表达式（`${apks.length > 1 ?` 等）当文案的死条目（X10-174 扫描污染），加静态断言防复发。
+- **验证**：vitest 160/160（新增 logging.test.ts 3 例 + i18n INLINE/PHRASES 无 `${` 污染断言）；tsc；build；`cargo check`；`cargo metadata --locked`；Playwright 真实浏览器日志卡渲染正常 + 0 console 错误 + 无后端时刷新按钮正确禁用。
+- **状态**：commit `b0744e8` 已推送 main，并入 v0.4.47-beta。**待用户升级实测**：导出运行日志定位侧边栏无反应（若复现）；日志卡验证写文件链路（CI 构建 + 真机确认）。
