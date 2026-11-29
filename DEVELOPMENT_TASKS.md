@@ -1766,7 +1766,7 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **根因（实测基准，非猜测）**：i18n 桥接 MutationObserver 无节流 + `applyLocale` 每次全量 TreeWalker 扫描 DOM 文本节点；分类切换触发 2~5 次重复扫描，每次对 PHRASES(35)+INLINE(23) 线性扫描词典。真实 Chromium 4000 元素首次扫描 27.5ms、回扫 10.2ms，多次叠加在较慢 x86_64 WKWebView 上放大为可感卡顿。
 - **修复**：①结果缓存——`translateText` 按原文缓存，重复文案 600 次 5.73ms→0.37ms（15 倍）；②合并批次——MutationObserver 改 `queueMicrotask`+`scheduled`，一次渲染批次一次扫描（原 2~5 次）；③跳过已翻译——回扫 `textTranslated.get(node)===value` 跳过，React 复用节点改回中文时 nodeValue 不同不会误跳（不漏翻）。
 - **验证**：i18n 11/11（卡顿回归 2 例：回扫幂等、复用节点改回中文不漏翻）；vitest 154/154；build 通过。Playwright A/B：修复前首次 27.5ms→修复后 6.6ms（4.2 倍）、回扫 10.2→2.9ms。
-- **状态**：commit `95134b0` 已推送 main，并入 v0.4.46-beta。
+- **状态**：✅ **已发版 v0.4.46-beta（2026-11-29 13:34:56Z）**。commit `95134b0`（修复）+ `550b093`（补齐）+ `4a94d65`（版本四件套 0.4.46 + 发版文档）+ `86039f0`（README/官网同步）+ `b3510a4`（台账登记）已推送 main；tag `v0.4.46-beta`（annotated，解引用指向 `4a94d65`）推送触发 CI run `46266664421`（branch `v0.4.46-beta`）**completed success**，Release `462374955` 已发布（2026-11-29T13:34:56Z），**34 资产全部 uploaded**（四平台安装包+sig+APK+latest.json+SHA256SUMS×4+SBOM×8+version-check×4+rpm）；`latest.json` version=0.4.46（四平台 url/signature 齐全）；Release 正文 `## 修复` 注入正常（无 `#` 顶级标题）。用户需重启客户端验证：分类切换不再卡 + 英文模式无中文残留。
 
 ## X10-174 英文适配系统补齐（2026-11-29 晚）
 - **用户报告**：v0.4.43/44 新增功能未做英文适配（截图 5 张 11 处漏网）。用户拍板「选 B：系统补齐全部未覆盖」。
@@ -1774,4 +1774,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **补词**：`EN_EXTRA_9` 201 条完整句；PHRASES +65 条模板前缀；INLINE 重建为 94 条精确片段（键含正确前导空格、值单空格、按键长降序——长片段在前避免短片段抢先破坏长文本）。
 - **关键**：写「代表性运行时完整文本」模拟测试（不猜），暴露并修复 INLINE 空格/顺序问题（` 台` 抢先破坏 ` 台成功`、`第 ` 误翻成 ` step `、键缺前导空格致双空格、裸 `」` 不配对）。
 - **验证**：i18n 12/12（X10-174 模板回归 15 用例）；运行时模拟 16 代表性模板 FAIL_COUNT=0（修复前 11 mismatch）；反向验证（移除新增条目→测试全红→还原→全绿）；vitest 156/156；build 通过；Playwright 真实浏览器 10 代表性模板全部翻译（unchanged=0）；扫描复检静态段未覆盖 334→15（均「已覆盖但扫描 trim 空格不匹配」误报，真未覆盖=0）。
-- **状态**：commit `550b093` 已推送 main，并入 v0.4.46-beta。
+- **状态**：✅ **已发版 v0.4.46-beta（2026-11-29 13:34:56Z）**。commit `550b093` 已推送 main，并入 v0.4.46-beta（见 X10-173 状态行的发版详情）。
