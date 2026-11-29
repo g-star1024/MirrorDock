@@ -3204,6 +3204,82 @@ fn set_app_settings(app: AppHandle, settings: AppSettings) -> Result<AppSettings
 }
 
 // ---------------------------------------------------------------------------
+// 运行日志（X10-175）：前端诊断打点落到本机日志文件
+//
+// 用途：设置中心「运行日志」——把前端 console 错误、未捕获异常、i18n 桥接
+// 打点、视图切换等诊断信息追加到 `app_data_dir/logs/mirrordock.log`，便于
+// 用户复现「某功能失效」后导出日志定位（不猜、不依赖真机现场）。
+//
+// 隐私红线（AGENTS.md）：屏幕帧、剪贴板、输入口令、访问令牌一律不落盘。
+// 前端打点层（src/logging.ts）做敏感词过滤与限流；这里做最终长度兜底。
+// ---------------------------------------------------------------------------
+
+/// 单文件日志上限（约 5 MiB），超出则轮转为 `.1`（保留一份，覆盖旧文件）。
+const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+/// 日志目录：`app_data_dir/logs/`。
+fn log_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
+    app.path()
+        .app_data_dir()
+        .map(|directory| directory.join("logs"))
+        .map_err(|_| {
+            AppError::new(
+                "log_dir_unavailable",
+                "无法访问日志目录。",
+                "请检查本机文件权限，或重新安装 MirrorDock。",
+            )
+        })
+}
+
+/// 前端诊断打点：追加一行到本地日志。
+///
+/// 刻意**尽力而为**——打点失败绝不影响业务，也不把错误抛回前端
+/// （前端调用统一 `.catch(() => {})`）。写入失败静默：日志丢了不该
+/// 挡住用户使用应用。
+#[tauri::command]
+fn log_event(app: AppHandle, ts: String, level: String, message: String) -> Result<(), AppError> {
+    let dir = log_dir(&app)?;
+    fs::create_dir_all(&dir).map_err(|_| {
+        AppError::new(
+            "log_write_failed",
+            "无法创建日志目录。",
+            "请检查本机文件权限。",
+        )
+    })?;
+    let path = dir.join("mirrordock.log");
+    // 简单轮转：超限改名 .1（覆盖旧一份），避免无限增长。
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > LOG_MAX_BYTES {
+            let _ = fs::rename(&path, dir.join("mirrordock.log.1"));
+        }
+    }
+    // 最终长度兜底：单行超长直接丢弃（正常打点都在几百字节内）。
+    let line = format!("[{}] [{}] {}\n", ts, level, message);
+    if line.len() > 8192 {
+        return Ok(());
+    }
+    use std::io::Write;
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+    Ok(())
+}
+
+/// 返回日志目录绝对路径（设置页展示 + 打开目录）。
+#[tauri::command]
+fn get_log_dir(app: AppHandle) -> Result<String, AppError> {
+    let dir = log_dir(&app)?;
+    fs::create_dir_all(&dir).map_err(|_| {
+        AppError::new(
+            "log_dir_unavailable",
+            "无法创建日志目录。",
+            "请检查本机文件权限。",
+        )
+    })?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+// ---------------------------------------------------------------------------
 // 菜单栏 / 托盘
 //
 // 关闭按钮 = 最小化到菜单栏（macOS）/托盘（Windows/Linux），不退出。
@@ -11084,7 +11160,9 @@ pub fn run() {
             companion_paired_devices,
             companion_unpair_device,
             get_app_settings,
-            set_app_settings
+            set_app_settings,
+            log_event,
+            get_log_dir
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

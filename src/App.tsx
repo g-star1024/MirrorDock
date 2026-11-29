@@ -22,6 +22,7 @@ import { brandGuides, detectBrand, type BrandGuide } from "./brandGuides";
 import { helpArticles } from "./helpContent";
 import { knowledgeEntries } from "./knowledgeBase";
 import { readLocale, useLocaleBridge, writeLocale, type Locale } from "./i18n";
+import { logEvent } from "./logging";
 import {
   UI_THEMES,
   applyUiTheme,
@@ -821,7 +822,7 @@ const LEGACY_VIEWS = new Set<AssistantViewKey>(["home", "connect", "settings", "
 // X10-144：设置中心二级分组导航。每一项对应一个既存设置卡；卡片 DOM 与事件
 // 绑定保持原样，只由 CSS 控制显隐——切换分组不丢输入内容、不卸载任何控件。
 // 铁律：新版本必须保留设置中心的全部真实设置项，不允许用演示开关替换。
-type SettingsGroupKey = "appearance" | "general" | "mirror" | "desktop" | "shortcuts" | "license" | "about";
+type SettingsGroupKey = "appearance" | "general" | "mirror" | "desktop" | "shortcuts" | "license" | "about" | "logs";
 // X10-157：图标对齐预览 settings-nav（i-sun/i-set/i-mirror/i-phone/i-keyboard/i-shield/i-info）。
 const SETTINGS_GROUPS: { key: SettingsGroupKey; label: string; note: string; icon: string }[] = [
   { key: "appearance", label: "外观主题", note: "5 套本机主题", icon: "M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" },
@@ -831,6 +832,8 @@ const SETTINGS_GROUPS: { key: SettingsGroupKey; label: string; note: string; ico
   { key: "shortcuts", label: "全局快捷键", note: "截图 / 录制 / 旋转", icon: "M3 7h18v10H3ZM6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6" },
   { key: "license", label: "版本与授权", note: "专业版离线激活", icon: "M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6ZM9 12l2 2 4-4" },
   { key: "about", label: "关于 MirrorDock", note: "版本 / 许可 / 更新", icon: "M12 11v5M12 8h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" },
+  // X10-175：运行日志——诊断信息落本机日志文件，供复现「功能失效」后导出定位。
+  { key: "logs", label: "运行日志", note: "诊断 / 导出", icon: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h4" },
 ];
 
 // 顶栏主题菜单的小色点：取各主题的签名色（重设计 v2.5）。
@@ -952,11 +955,22 @@ function App() {
   useEffect(() => {
     document.documentElement.lang = locale === "en" ? "en" : "zh-CN";
   }, [locale]);
+  // X10-175：应用启动 + 语言切换打点（日志定位「升级重启后点击侧边栏无反应」：
+  // 看 locale 是否在首次启动时发生非预期翻转、桥接是否反复重建）。
+  useEffect(() => {
+    logEvent("info", `app mounted, locale=${locale}, view=${view}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    logEvent("info", `locale applied: ${locale}`);
+  }, [locale]);
 
   function openView(next: AssistantViewKey) {
     setView(next);
     setViewFilter("");
     setTab(tabForAssistantView(next));
+    // X10-175：记录视图切换，便于日志定位「点击侧边栏分类无反应」。
+    logEvent("info", `openView: ${next}`);
   }
 
   // X10-127：主题只影响本机视觉，切换后立即写入 DOM 与 localStorage。
@@ -1419,6 +1433,17 @@ function App() {
     return () => { disposed = true; };
   }, []);
 
+  // X10-175：运行日志——挂载时读取日志目录路径，供设置中心展示/打开/导出。
+  const [logDir, setLogDir] = useState("");
+  const [logMessage, setLogMessage] = useState<string | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    void invoke<unknown>("get_log_dir")
+      .then((dir) => { if (!disposed) setLogDir(typeof dir === "string" ? dir : ""); })
+      .catch(() => { /* 非 Tauri 环境读不到目录，留空 */ });
+    return () => { disposed = true; };
+  }, []);
+
   async function toggleAutostart(enabled: boolean) {
     const previous = autostartEnabled;
     setAutostartEnabled(enabled);
@@ -1502,21 +1527,25 @@ function App() {
   const [updateState, setUpdateState] = useState<"idle" | "checking" | "installing">("idle");
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   async function checkForUpdates() {
+    logEvent("info", "checkForUpdates: start");
     setUpdateMessage(null);
     setUpdateState("checking");
     try {
       const update = await checkForUpdate();
       if (!update) {
+        logEvent("info", "checkForUpdates: up-to-date");
         setUpdateMessage("当前已是最新版本。");
         setUpdateState("idle");
         return;
       }
+      logEvent("info", `checkForUpdates: found ${update.version}`);
       setUpdateState("installing");
       setUpdateMessage(`发现新版本 ${update.version}，正在下载并安装…`);
       await update.downloadAndInstall();
       setUpdateMessage("更新已安装，应用即将重启…");
       await invoke("restart_app");
     } catch (error) {
+      logEvent("error", `checkForUpdates failed: ${String(error)}`);
       setUpdateMessage(errorMessage(error, "检查或安装更新失败，请稍后再试，也可以到 GitHub 仓库的 Releases 页手动下载。"));
       setUpdateState("idle");
     }
@@ -7227,6 +7256,31 @@ function App() {
                   </button>
                   <button type="button" className="btn btn-secondary btn-sm" disabled={updateState !== "idle"} onClick={() => void checkForUpdates()}>
                     {updateState === "idle" ? "检查更新" : updateState === "checking" ? "正在检查…" : "正在更新…"}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* X10-175：运行日志——诊断信息落本机日志文件，复现「功能失效」后导出定位。
+                隐私红线：日志只记运行诊断，不记画面/剪贴板/口令/令牌（前端 logging.ts 过滤）。 */}
+            <section className={`settings-card${settingsGroup === "logs" ? "" : " panel-hidden"}`}>
+              <header className="settings-card-head">
+                <h2>运行日志</h2>
+              </header>
+              <div className="settings-rows">
+                <p className="setting-note">诊断信息写入本机日志文件，用于定位「某个功能在特定时序失效」类问题（例如切换分类无反应）。点击「打开日志目录」可直接查看。</p>
+                <p className="setting-note">日志目录：{logDir || "（读取中…）"}</p>
+                <p className="setting-note">隐私说明：日志只记录运行诊断信息（错误、异常、界面切换耗时），不包含屏幕画面、剪贴板内容、口令或访问令牌。</p>
+                {logMessage && <p className="setting-note apply-notice" role="status">{logMessage}</p>}
+                <div className="settings-actions">
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!logDir} onClick={() => { if (logDir) void revealItemInDir(logDir).catch(() => setLogMessage("无法打开日志目录。")); }}>
+                    打开日志目录
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!logDir} onClick={() => { if (logDir) void revealItemInDir(`${logDir}/mirrordock.log`).catch(() => setLogMessage("日志文件尚未生成（首次记录后才会出现）。")); }}>
+                    打开日志文件
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!logDir} onClick={() => { setLogMessage(null); void invoke<string>("get_log_dir").then((dir) => { setLogDir(dir); setLogMessage(`日志目录已刷新：${dir}`); }).catch(() => setLogMessage("刷新失败。")); }}>
+                    刷新
                   </button>
                 </div>
               </div>

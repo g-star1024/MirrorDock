@@ -10,6 +10,7 @@
  * 时才会被替换，且只做整段/短语精确匹配，不音译、不改写动态内容。
  */
 import { useEffect } from "react";
+import { logEvent } from "./logging";
 
 export type Locale = "zh" | "en";
 
@@ -1301,6 +1302,24 @@ const EN_EXTRA_9: Record<string, string> = {
 };
 Object.assign(EN, EN_EXTRA_9);
 
+// X10-175 运行日志（设置中心「运行日志」卡）——新增文案补词典。
+const EN_EXTRA_10: Record<string, string> = {
+  "运行日志": "Runtime logs",
+  "诊断 / 导出": "Diagnostics / export",
+  "诊断信息写入本机日志文件，用于定位「某个功能在特定时序失效」类问题（例如切换分类无反应）。点击「打开日志目录」可直接查看。":
+    "Diagnostic information is written to a log file on this computer, used to locate issues where a feature stops responding at a specific point in time (for example, switching categories does nothing). Click Open log folder to view it.",
+  "（读取中…）": " (loading…)",
+  "隐私说明：日志只记录运行诊断信息（错误、异常、界面切换耗时），不包含屏幕画面、剪贴板内容、口令或访问令牌。":
+    "Privacy: the log records only runtime diagnostics (errors, exceptions, UI-switch timing). It does not include screen frames, clipboard contents, passwords, or access tokens.",
+  "打开日志目录": "Open log folder",
+  "打开日志文件": "Open log file",
+  "刷新": "Refresh",
+  "无法打开日志目录。": "Could not open the log folder.",
+  "日志文件尚未生成（首次记录后才会出现）。": "The log file has not been created yet (it appears after the first log entry).",
+  "刷新失败。": "Refresh failed.",
+};
+Object.assign(EN, EN_EXTRA_10);
+
 /**
  * 只在前缀位置替换的复合 UI 模板（含动态值，整段无法精确匹配）。
  * 刻意不做全文子串替换——设备名、文件名等用户数据可能恰好含常用中文词，
@@ -1410,12 +1429,14 @@ const PHRASES: Record<string, string> = {
   "检测到「": "Detected “",
   "仅对「": "Only for “",
   "MirrorDock-诊断-": "MirrorDock-diagnostic-",
+  // X10-175 运行日志：动态值前缀（日志目录路径/刷新结果）。
+  "日志目录：": "Log folder: ",
+  "日志目录已刷新：": "Log folder refreshed: ",
 };
 const PHRASE_KEYS = Object.keys(PHRASES).sort((a, b) => b.length - a.length);
 /** 只做整段/片段精确替换的安全词（不会出现在用户数据里）。 */
 const INLINE: Record<string, string> = {
   "）未能在虚拟屏上启动，桌面模式窗口可能保持空白。建议关闭该设备的「桌面模式」改用普通镜像，或换用兼容的应用（部分游戏/应用有虚拟屏限制）。": ") failed to start on the virtual display; the desktop-mode window may stay blank. Consider turning off Desktop mode for this device and using normal mirroring, or use a compatible app (some games/apps have virtual-display limits).",
-  "安装。手机上可能出现「安装未知应用」等确认，需要你本人同意。${apks.length > 1 ? ": " to install. The phone may show “Install unknown apps” or similar confirmations; your approval is needed.${apks.length > 1 ? ",
   "）。端口在扫码配对时才会交给手机：手机上若提示「没有可直连的电脑」，请在手机上重新扫一次码。": "). The port is only handed to the phone during QR pairing: if the phone says “No directly reachable computer”, scan the code again on the phone.",
   " 个 APK 加入批量安装队列；到「批量安装」页选择手机后点「开始批量安装」。": " APK(s) to the batch-install queue. Choose the phone on the Batch install page, then click Start batch install.",
   "」？\\n\\n会删掉手机上的这个文件。电脑里已取回的副本不受影响。": "”?\\n\\nThis will delete the file on the phone. Retrieved copies on this computer are unaffected.",
@@ -1429,10 +1450,8 @@ const INLINE: Record<string, string> = {
   "」，保存在这台电脑的「下载 / MirrorDock」。": "”, saved to Downloads / MirrorDock on this computer.",
   " 的发送区（手机「下载 / MirrorDock」）。": "’s send area (Download / MirrorDock on the phone).",
   " 台成功，保存在「图片 / MirrorDock」。": " succeeded, saved to Pictures / MirrorDock.",
-  "个文件${fetchedCount > 0 ? ": " file(s)${fetchedCount > 0 ? ",
   "」）吗？卸载后无法恢复；系统预装应用无法卸载。": "”) cannot be recovered; system apps cannot be uninstalled.",
   "」？\\n\\n会从手机删除这个文件，无法恢复。": "”?\\n\\nThis will delete the file from the phone; it cannot be recovered.",
-  " 个成功${failed > 0 ? ": " succeeded${failed > 0 ? ",
   " 个文件（含 split 拆分包）": " files (split splits included)",
   " 个映射方案；坏条目已自动跳过。": " keymap(s); bad entries were skipped.",
   " 个匹配，仅显示前 50 条。": " matches, showing only the first 50.",
@@ -1442,7 +1461,6 @@ const INLINE: Record<string, string> = {
   "，配对码以手机屏幕为准。": "; the pairing code shown on the phone takes precedence.",
   "手机当前处于离线状态。": "The phone is currently offline.",
   "· 等待伴侣设备连接。": "· waiting for the companion device to connect.",
-  ": \"\"} 发送到 ": ": \"\"} to ",
   "：未映射，没有发送。": ": not mapped, not sent.",
   "，正在下载并安装…": ", downloading and installing…",
   "· 已设置桌面模式": "· desktop mode set",
@@ -1571,12 +1589,18 @@ export function applyLocale(root: ParentNode, locale: Locale): number {
     // 已是上次翻译结果 → 跳过（避免回扫重复处理；React 若把该节点改回中文，
     // nodeValue 会与上次翻译结果不同，不会误跳，保证不漏翻）。
     if (textTranslated.get(node as Text) === value) continue;
-    const next = translateText(value);
-    if (next === value) continue;
-    if (!textOriginals.has(node as Text)) textOriginals.set(node as Text, value);
-    textTranslated.set(node as Text, next);
-    node.nodeValue = next;
-    count++;
+    try {
+      const next = translateText(value);
+      if (next === value) continue;
+      if (!textOriginals.has(node as Text)) textOriginals.set(node as Text, value);
+      textTranslated.set(node as Text, next);
+      node.nodeValue = next;
+      count++;
+    } catch (error) {
+      // X10-175：单个节点翻译异常不中断整轮扫描（避免一个脏节点让整个分类
+      // 切换的 i18n 扫描失败）；记录到运行日志便于定位。
+      logEvent("warn", `i18n.applyLocale node error: ${String(error)}`);
+    }
   }
 
   root.querySelectorAll<HTMLElement>("[aria-label],[title],[placeholder],[alt]").forEach((el) => {
@@ -1608,6 +1632,9 @@ export function useLocaleBridge(locale: Locale): void {
   useEffect(() => {
     const root = document.getElementById("root");
     if (!root) return;
+    // X10-175：桥接挂载/卸载打点——若升级后首次启动出现「点击侧边栏无反应」，
+    // 日志能看出桥接是否被反复重建（locale 抖动）或挂载后从未执行。
+    logEvent("info", `useLocaleBridge mount, locale=${locale}`);
     // 注意：不要用 requestAnimationFrame 调度——离线/后台 WKWebView 不跑 display link，
     // rAF 回调永远不会触发（X10-160 在真实 WKWebView 探针中实测踩到）。
     // 首次同步应用，保证初始语言立即生效。
@@ -1621,7 +1648,14 @@ export function useLocaleBridge(locale: Locale): void {
       scheduled = true;
       queueMicrotask(() => {
         scheduled = false;
-        applyLocale(root, locale);
+        const started = performance.now();
+        const replaced = applyLocale(root, locale);
+        const elapsed = performance.now() - started;
+        // X10-175：只在「可能卡顿」（单轮回扫 >16ms）时记录，避免高频打点刷屏；
+        // 日志能直接指出分类切换/语言切换时 i18n 扫描是否成了卡顿来源。
+        if (elapsed > 16) {
+          logEvent("warn", `i18n.applyLocale slow scan: ${elapsed.toFixed(1)}ms, replaced ${replaced}`);
+        }
       });
     };
     const observer = new MutationObserver(apply);
@@ -1632,6 +1666,9 @@ export function useLocaleBridge(locale: Locale): void {
       attributes: true,
       attributeFilter: [...ATTRS],
     });
-    return () => observer.disconnect();
+    return () => {
+      logEvent("info", `useLocaleBridge unmount, locale=${locale}`);
+      observer.disconnect();
+    };
   }, [locale]);
 }

@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   applyLocale,
   readLocale,
@@ -190,5 +193,37 @@ describe("interface language", () => {
       ["共 5 个文件，3 个已取回", "Total 5 files, 3 retrieved"],
     ];
     for (const [input, want] of cases) expect(translateText(input)).toBe(want);
+  });
+
+  it("translates X10-175 runtime-log settings copy (EN_EXTRA_10 + PHRASES)", () => {
+    expect(translateText("运行日志")).toBe("Runtime logs");
+    expect(translateText("诊断 / 导出")).toBe("Diagnostics / export");
+    expect(translateText("打开日志目录")).toBe("Open log folder");
+    expect(translateText("打开日志文件")).toBe("Open log file");
+    expect(translateText("刷新")).toBe("Refresh");
+    expect(translateText("无法打开日志目录。")).toBe("Could not open the log folder.");
+    expect(translateText("日志文件尚未生成（首次记录后才会出现）。")).toBe(
+      "The log file has not been created yet (it appears after the first log entry).",
+    );
+    expect(translateText("刷新失败。")).toBe("Refresh failed.");
+    // 动态值前缀：日志目录路径 / 刷新结果（值保留）
+    expect(translateText("日志目录：/Users/x/Library/Application Support/com.mirrordock.app/logs")).toBe(
+      "Log folder: /Users/x/Library/Application Support/com.mirrordock.app/logs",
+    );
+    expect(translateText("日志目录已刷新：/tmp/logs")).toBe("Log folder refreshed: /tmp/logs");
+    expect(translateText("（读取中…）")).toBe(" (loading…)");
+  });
+
+  it("INLINE/PHRASES contain no JS-template-polluted keys (X10-175 防回归)", () => {
+    // X10-174 的候选提取曾把含 `${... ? "` 的 JS 模板代码段误当文案写进词典，
+    // 成为永不匹配的死条目。此处静态断言防复发：词典键不得含 `${`。
+    const here = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(join(here, "i18n.ts"), "utf8");
+    for (const decl of ["const INLINE", "const PHRASES"]) {
+      const start = source.indexOf(decl);
+      const end = source.indexOf("};", start);
+      const block = source.slice(start, end);
+      expect(block.includes("${")).toBe(false);
+    }
   });
 });
