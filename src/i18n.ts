@@ -989,6 +989,80 @@ const EN_EXTRA_6: Record<string, string> = {
 };
 Object.assign(EN, EN_EXTRA_6);
 
+// X10-166~170 英文适配（v0.4.42~0.4.44 新增功能的独立文案）：文件管理、APK 导出、
+// 设备控制/性能、存储分析/文件搜索、录屏转 GIF。含变量的提示走 PHRASES/INLINE。
+const EN_EXTRA_7: Record<string, string> = {
+  // X10-166 文件管理
+  "手机存储": "Phone storage",
+  "当前目录": "Current folder",
+  "根目录": "Root",
+  "上传到当前目录": "Upload to this folder",
+  "新建文件夹": "New folder",
+  "上一级": "Up",
+  "筛选当前目录…": "Filter this folder…",
+  "筛选当前目录": "Filter this folder",
+  "连接设备并选择「文件传输」后，这里会显示手机公共存储。": "Connect a device and pick File transfer to browse the phone's shared storage here.",
+  "正在读取目录…": "Reading folder…",
+  "尚未读取，点「刷新」查看当前目录。": "Not loaded yet. Tap Refresh to view the current folder.",
+  "这个文件夹是空的。": "This folder is empty.",
+  "手机存储目录": "Phone storage contents",
+  "大小": "Size",
+  "修改时间": "Modified",
+  "文件夹": "Folder",
+  "处理中…": "Working…",
+  "下载": "Download",
+  "重命名": "Rename",
+  "支持上传 / 下载 / 新建 / 重命名 / 删除；Android/data、Android/obb 与应用私有目录受系统保护，无法管理。": "Upload / download / create / rename / delete supported; Android/data, Android/obb and app-private folders are protected by the system and cannot be managed.",
+  "无法读取这个目录。": "Could not read this folder.",
+  "无法打开文件选择器。": "Could not open the file picker.",
+  "文件没有传到手机上。": "The file was not transferred to the phone.",
+  "没有创建文件夹。": "Could not create the folder.",
+  "没有下载成功。": "The download did not finish.",
+  "没有重命名。": "Could not rename.",
+  "没有从手机上删除。": "Could not delete from the phone.",
+  "新建文件夹名称：": "New folder name: ",
+  // X10-167 APK 导出
+  "导出 APK": "Export APK",
+  "导出中…": "Exporting…",
+  "APK 没有导出到本机。": "The APK was not exported to this computer.",
+  "1 个文件": "1 file",
+  // X10-168 设备控制与性能
+  "设备控制与性能": "Device control & performance",
+  "亮度": "Brightness",
+  "音量": "Volume",
+  "屏幕亮度": "Screen brightness",
+  "媒体音量": "Media volume",
+  "CPU 占用": "CPU usage",
+  "内存": "Memory",
+  "电池温度": "Battery temperature",
+  "未读取": "Not read",
+  "已读取": "Read",
+  "未读取到存储信息": "Storage info not read",
+  "字段缺失": "No data",
+  "刷新性能": "Refresh performance",
+  "仅调节亮度/音量并读取性能，不修改其他设置": "Adjust brightness/volume and read performance only; does not change other settings.",
+  "无法读取亮度与音量。": "Could not read brightness and volume.",
+  "亮度没有调整。": "Brightness was not changed.",
+  "音量没有调整。": "Volume was not changed.",
+  // X10-169 存储分析与文件搜索
+  "存储分析与文件搜索": "Storage analysis & file search",
+  "总容量": "Total",
+  "已用": "Used",
+  "搜索手机公共存储文件名…": "Search file names in phone shared storage…",
+  "手机文件搜索": "Phone file search",
+  "搜索中…": "Searching…",
+  "搜索": "Search",
+  "没有找到匹配的文件。": "No matching files found.",
+  "刷新存储分析": "Refresh storage analysis",
+  "分析公共存储顶层目录占用；搜索跳过低权限目录": "Analyzes top-level folder usage in shared storage; search skips restricted folders.",
+  "无法读取存储分析。": "Could not read storage analysis.",
+  "搜索没有完成。": "The search did not finish.",
+  // X10-170 录屏转 GIF
+  "转为 GIF": "Convert to GIF",
+  "视频转 GIF 没有完成。": "The video was not converted to GIF.",
+};
+Object.assign(EN, EN_EXTRA_7);
+
 /**
  * 只在前缀位置替换的复合 UI 模板（含动态值，整段无法精确匹配）。
  * 刻意不做全文子串替换——设备名、文件名等用户数据可能恰好含常用中文词，
@@ -1024,6 +1098,11 @@ const PHRASES: Record<string, string> = {
   "配对状态：": "Pairing status: ",
   "已用系统播放器打开「": "Opened in system player: ",
   "目标设备：": "Target device: ",
+  // X10-167~170 含变量模板前缀（PHRASES 只做前缀替换，动态值保留）。
+  "共 ": "Total ",
+  "总 ": "Total ",
+  "已导出 ": "Exported ",
+  "已生成 GIF：": "GIF created: ",
 };
 const PHRASE_KEYS = Object.keys(PHRASES).sort((a, b) => b.length - a.length);
 /** 只做整段/片段精确替换的安全词（不会出现在用户数据里）。 */
@@ -1035,6 +1114,19 @@ const INLINE: Record<string, string> = {
   "未连接手机": "No phone connected",
   "未选择设备": "No device selected",
   "」，文件在本机「下载 / MirrorDock / 相册」。": " — saved to Downloads / MirrorDock / Album on this computer.",
+  // X10-167~170 含变量模板的安全子串片段（单复数 / 逗号 / split 拆分包均不误伤用户数据）。
+  " 可用 未知": " available unknown",
+  " 1 个文件，": " 1 file, ",
+  " 1 个文件": " 1 file",
+  "（1 个文件": " (1 file",
+  " 个文件（含 split 拆分包）": " files (split splits included)",
+  " 个文件，": " files, ",
+  " 个文件": " files",
+  " 个已取回": " retrieved",
+  " 个匹配，仅显示前 50 条。": " matches, showing only the first 50.",
+  "，共 ": ", total ",
+  "）到 ": ") to ",
+  "可用 ": "available ",
 };
 
 export function translateText(text: string): string {
