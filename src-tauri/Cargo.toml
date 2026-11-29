@@ -1,6 +1,6 @@
 [package]
 name = "mirrordock"
-version = "0.4.43"
+version = "0.4.44"
 description = "Local-first Android desktop mirroring"
 authors = ["MirrorDock"]
 edition = "2021"

@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "mirrordock"
-version = "0.4.43"
+version = "0.4.44"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
