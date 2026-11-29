@@ -1759,4 +1759,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - 状态词补充：`已读取` / `未读取到存储信息` / `字段缺失`。
   - 机制：词典 + DOM 桥接（X10-160），新增文案只补词典条目不改组件。
 - **验证**：i18n 测试 **7/7**（新增 2 例：模板串插值翻译、用户数据保护）；**反向验证**（临时注释全部新增 PHRASES/INLINE/EN_EXTRA_7 → 模板串测试全红，`已导出 com.example（1 个文件...` 保持中文未翻译；还原 → 全绿）；vitest 全量 **150/150**；`pnpm build`（tsc + vite）通过。
-- **状态**：commit `fe95ee3` 已推送 main（**未发版**，待用户确认是否发 v0.4.45）。错误 fallback 经确认走整段匹配生效（`APK 没有导出到本机。` → `The APK was not exported to this computer.`）。
+- **状态**：commit `fe95ee3`（修复+测试）+ `67e7200`（台账登记）+ `d97ff72`（版本四件套 0.4.44→0.4.45 + 发版文档）+ `b0ec54d`（README/官网同步 0.4.45）；用户已拍板发版，tag `v0.4.45-beta` 已推送触发 CI run `46227240876`（branch `v0.4.45-beta`，**构建中**，待核验 Release 后才可标 ✅）。错误 fallback 经确认走整段匹配生效（`APK 没有导出到本机。` → `The APK was not exported to this computer.`）。
