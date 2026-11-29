@@ -1787,3 +1787,12 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - 清理：INLINE 移除 4 处误把 JS 模板表达式（`${apks.length > 1 ?` 等）当文案的死条目（X10-174 扫描污染），加静态断言防复发。
 - **验证**：vitest 160/160（新增 logging.test.ts 3 例 + i18n INLINE/PHRASES 无 `${` 污染断言）；tsc；build；`cargo check`；`cargo metadata --locked`；Playwright 真实浏览器日志卡渲染正常 + 0 console 错误 + 无后端时刷新按钮正确禁用。
 - **状态**：✅ **已发版 v0.4.47-beta（2026-11-29 15:39:48Z）**。commit `b0744e8`（代码）+ `a6c0107`（版本/文档/台账）已推送 main；tag `v0.4.47-beta`（annotated）解引用指向 `a6c0107`（发版时 HEAD，非幽灵）。CI run `46278523159` completed success；Release `462458212`，34 assets 全齐，latest.json version=0.4.47，四平台 url/signature 齐全，notes 以 `## 修复与增强` 开头。**后续待用户升级实测**：导出运行日志定位侧边栏无反应（若复现）；日志卡验证写文件链路（真机确认）。
+
+## X10-176 侧边栏 aria-label 错位修复 + 展开/收起定位打点（2026-11-30 凌晨）
+- **用户报告**：v0.4.47 新增运行日志后首个反馈——切换语言后「侧边栏展开收起坏了」（日志显示点遍 19 个分类全部成功，本次是新问题，非「分类切换无反应」）。
+- **诊断**：日志无 console 错误、无 i18n 慢扫描（排除 JS 崩溃与扫描卡顿）；Chromium 里展开/收起功能本身正常（能切换），但复现 **aria-label 与实际 railCollapsed 错位**。
+- **根因（实测复现，非猜测）**：`applyLocale` 的 `textOriginals` 恢复有「当前值===翻译值才恢复」保护，但 `attrOriginals` 恢复**无条件** `setAttribute`——切回中文时用陈旧快照覆盖 React 已更新的属性（折叠切换后 aria-label 从「折叠侧栏」变「展开侧栏」）。
+- **修复**：新增 `attrTranslated` 记录翻译值；restore 只在「当前值===翻译值」时恢复原始中文；en 扫描始终把原始值更新为最新中文（React 更新后同步），跳过已是翻译值的属性。
+- **打点**：`railCollapsed` 变化 + 折叠按钮点击 + `⌘B` 快捷键 + cmdk 折叠动作（区分「按钮点击未生效」vs「setState 后样式未变」）。
+- **验证**：vitest 161/161（新增 X10-176 aria 防回归）；tsc；build；Playwright 重放首次复现场景：切回中文后 aria=「折叠侧栏」（修复前错位「展开侧栏」），0 console 错误。
+- **状态**：commit `ffa886c` 已提交，并入 v0.4.48-beta。**待用户升级实测**：侧边栏展开/收起是否正常；若仍异常，导出运行日志（railCollapsed/折叠点击打点）精确定位。
