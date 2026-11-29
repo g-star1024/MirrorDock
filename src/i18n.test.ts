@@ -138,6 +138,27 @@ describe("interface language", () => {
     expect(root.querySelector("button")?.getAttribute("aria-label")).toBe("重新检查");
   });
 
+  it("X10-176: does not overwrite an attribute React updated while English (侧边栏 aria 错位防回归)", () => {
+    const root = document.createElement("div");
+    const btn = document.createElement("button");
+    btn.setAttribute("aria-label", "折叠侧栏");
+    root.appendChild(btn);
+    document.body.appendChild(root);
+    // en：翻译 aria
+    expect(applyLocale(root, "en")).toBeGreaterThanOrEqual(1);
+    expect(btn.getAttribute("aria-label")).toBe("Collapse sidebar");
+    // React 更新属性（侧边栏折叠切换）：设新中文值，i18n 重新翻译
+    btn.setAttribute("aria-label", "展开侧栏");
+    applyLocale(root, "en");
+    expect(btn.getAttribute("aria-label")).toBe("Expand sidebar");
+    // 切回 zh：restore 应恢复 React 的当前中文值「展开侧栏」，而不是陈旧的「折叠侧栏」
+    applyLocale(root, "zh");
+    expect(btn.getAttribute("aria-label")).toBe("展开侧栏");
+    // 再切回 en：React 当前值「展开侧栏」应被翻译为 Expand sidebar（record 已同步）
+    expect(applyLocale(root, "en")).toBeGreaterThanOrEqual(1);
+    expect(btn.getAttribute("aria-label")).toBe("Expand sidebar");
+  });
+
   it("is idempotent on re-scan (v0.4.45 卡顿修复：回扫不重复翻译)", () => {
     const root = document.createElement("div");
     root.innerHTML = '<p>未知</p><p>已连接</p><p>刷新设备控制</p>';

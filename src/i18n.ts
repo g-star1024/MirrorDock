@@ -1557,7 +1557,10 @@ export function translateText(text: string): string {
 const ATTRS = ["aria-label", "title", "placeholder", "alt"] as const;
 const textOriginals = new Map<Text, string>();
 const textTranslated = new Map<Text, string>();
+// 属性翻译记录：原始中文值 + 翻译后的值。restore 只在「当前值 === 翻译值」时恢复，
+// 避免用陈旧快照覆盖 React 已更新的属性（X10-176：侧边栏 aria-label 错位根因）。
 const attrOriginals = new Map<Element, Map<string, string>>();
+const attrTranslated = new Map<Element, Map<string, string>>();
 
 /** 把 root 内已渲染的文案切换到目标语言；返回实际替换数。 */
 export function applyLocale(root: ParentNode, locale: Locale): number {
@@ -1574,9 +1577,18 @@ export function applyLocale(root: ParentNode, locale: Locale): number {
     textTranslated.clear();
     for (const [el, attrs] of attrOriginals) {
       if (!el.isConnected) continue;
-      for (const [name, value] of attrs) el.setAttribute(name, value);
+      const translatedAttrs = attrTranslated.get(el);
+      for (const [name, value] of attrs) {
+        // X10-176：只在「当前值仍是翻译值」时恢复原始中文——若 React 已更新该属性
+        // （如侧边栏折叠切换后 aria-label 从「折叠侧栏」变「展开侧栏」），当前值与
+        // 翻译值不同，说明 React 已接管，不再覆盖，避免 aria-label 与状态错位。
+        if (translatedAttrs?.get(name) === el.getAttribute(name)) {
+          el.setAttribute(name, value);
+        }
+      }
     }
     attrOriginals.clear();
+    attrTranslated.clear();
     return restored;
   }
 
@@ -1605,16 +1617,27 @@ export function applyLocale(root: ParentNode, locale: Locale): number {
 
   root.querySelectorAll<HTMLElement>("[aria-label],[title],[placeholder],[alt]").forEach((el) => {
     let record = attrOriginals.get(el);
+    let translated = attrTranslated.get(el);
     for (const name of ATTRS) {
       const value = el.getAttribute(name);
       if (!value) continue;
+      // X10-176：已是翻译值（上次扫描结果）→ 跳过，避免把英文当原始值写回 record。
+      if (translated?.get(name) === value) continue;
       const next = translateText(value);
       if (next === value) continue;
       if (!record) {
         record = new Map();
         attrOriginals.set(el, record);
       }
-      if (!record.has(name)) record.set(name, value);
+      if (!translated) {
+        translated = new Map();
+        attrTranslated.set(el, translated);
+      }
+      // X10-176：始终把原始值更新为最新中文——React 更新该属性（如侧边栏折叠切换
+      // aria-label 从「折叠侧栏」变「展开侧栏」）后，i18n 重新翻译，原始值必须同步，
+      // 否则切回中文时 restore 会用陈旧快照覆盖 React 新值（aria-label 错位）。
+      record.set(name, value);
+      translated.set(name, next);
       el.setAttribute(name, next);
       count++;
     }

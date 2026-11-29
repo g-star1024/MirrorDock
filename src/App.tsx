@@ -964,6 +964,11 @@ function App() {
   useEffect(() => {
     logEvent("info", `locale applied: ${locale}`);
   }, [locale]);
+  // X10-176：侧边栏展开/收起状态打点——用户报告「展开收起坏了」时，日志能看出
+  // railCollapsed 是否真的切换（区分「按钮点击未生效」vs「setState 后样式未变」）。
+  useEffect(() => {
+    logEvent("info", `railCollapsed: ${railCollapsed ? "collapsed" : "expanded"}`);
+  }, [railCollapsed]);
 
   function openView(next: AssistantViewKey) {
     setView(next);
@@ -989,6 +994,7 @@ function App() {
         setCmdkIndex(0);
       } else if ((event.metaKey || event.ctrlKey) && key === "b") {
         event.preventDefault();
+        logEvent("info", `sidebar hotkey ⌘B pressed, current=${railCollapsed ? "collapsed" : "expanded"}`);
         setRailCollapsed((collapsed) => !collapsed);
       }
     };
@@ -5761,7 +5767,10 @@ function App() {
       label: railCollapsed ? "展开侧栏" : "折叠侧栏",
       hint: "动作",
       keywords: "侧栏 折叠 展开 隐藏",
-      run: () => setRailCollapsed((collapsed) => !collapsed),
+      run: () => {
+        logEvent("info", `cmdk collapse action, current=${railCollapsed ? "collapsed" : "expanded"}`);
+        setRailCollapsed((collapsed) => !collapsed);
+      },
     },
     {
       id: "action-theme",
@@ -5879,7 +5888,10 @@ function App() {
               type="button"
               aria-label={railCollapsed ? "展开侧栏" : "折叠侧栏"}
               title="折叠侧栏 ⌘B"
-              onClick={() => setRailCollapsed((collapsed) => !collapsed)}
+              onClick={() => {
+                logEvent("info", `sidebar collapse button clicked, current=${railCollapsed ? "collapsed" : "expanded"}`);
+                setRailCollapsed((collapsed) => !collapsed);
+              }}
             >
               <NavIcon d="M4 5h16v14H4zM9.5 5v14" />
             </button>
