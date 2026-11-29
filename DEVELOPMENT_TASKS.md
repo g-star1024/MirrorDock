@@ -1748,3 +1748,15 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **修复**：`get_desktop_prefs` / `mirror_sessions` / `companion_paired_devices` / `list_trusted_wireless_devices` 结果加 `?? {}` / `?? []` 兜底，异常形态按空态呈现（空表 / 空列表），不再白屏。App.tsx 4 处。
 - **验证**：vitest **148/148**（新增 null-invoke 回归 5 例：4 单命令 + 1 全命令，均断言页面不白屏、侧栏可切换）；tsc 0 error；**反向验证**（临时移除 4 处兜底 → 5 例全红、崩溃栈指向 sessions.find / Object.keys；恢复兜底 → 全绿）；Playwright 注入用户真实数据 20 视图全可切换 0 失败。
 - **状态**：✅ **已发版 v0.4.44-beta（2026-11-29 02:37Z）**。commit `7fa1cee`（修复+测试）+ `e1222dd`（版本四件套 0.4.43→0.4.44 + 发版文档）+ `a6730ae`（README/官网同步 0.4.44）+ `3231c7b`（台账登记）；tag `v0.4.44-beta` 推送触发 CI run `46215645842` **completed success**，Release `462021434` 已发布（2026-11-29T02:37:14Z），**34 资产全部 uploaded**（四平台安装包+sig+APK+latest.json+SHA256SUMS×4+SBOM×8+version-check×4）；`latest.json` version=0.4.44（darwin-aarch64/x86_64、linux-x86_64、windows-x86_64 四平台 url/signature 齐全）；Release 正文 `## 修复` 注入正常；tag 指向 `e1222dd`（annotated tag 解引用确认，非幽灵版本）。用户需重启客户端或手动下载更新。
+
+## X10-172 新增功能英文适配补齐（2026-11-29）
+- **用户报告**：「新增功能未做英文适配」——v0.4.43/44 新增的 X10-166~171 功能文案未进英文词典。
+- **根因**：i18n 采用「词典 + DOM 桥接」（X10-160），新增文案须往词典补条目；X10-166~171 新增功能未补。
+- **修复**：
+  - `EN_EXTRA_7`：X10-166 文件管理、X10-167 APK 导出、X10-168 设备控制/性能、X10-169 存储分析与文件搜索、X10-170 录屏转 GIF 的独立文本节点（约 60 条）。
+  - `PHRASES` 前缀（含变量模板开头）：`共 ` / `总 ` / `已导出 ` / `已生成 GIF：`。
+  - `INLINE` 安全片段（含变量模板内嵌，单复数/逗号/split 拆分包不误伤用户数据）：` 个文件`、` 1 个文件`、` 个已取回`、` 个匹配仅显示前 50 条。`、`，共 `、`）到 `、`可用 未知`、`可用 `、`（含 split 拆分包）`。
+  - 状态词补充：`已读取` / `未读取到存储信息` / `字段缺失`。
+  - 机制：词典 + DOM 桥接（X10-160），新增文案只补词典条目不改组件。
+- **验证**：i18n 测试 **7/7**（新增 2 例：模板串插值翻译、用户数据保护）；**反向验证**（临时注释全部新增 PHRASES/INLINE/EN_EXTRA_7 → 模板串测试全红，`已导出 com.example（1 个文件...` 保持中文未翻译；还原 → 全绿）；vitest 全量 **150/150**；`pnpm build`（tsc + vite）通过。
+- **状态**：commit `fe95ee3` 已推送 main（**未发版**，待用户确认是否发 v0.4.45）。错误 fallback 经确认走整段匹配生效（`APK 没有导出到本机。` → `The APK was not exported to this computer.`）。
