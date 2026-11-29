@@ -1751,3 +1751,65 @@ describe("recording to gif (X10-170)", () => {
     expect(await screen.findByText(/没有找到 ffmpeg/)).toBeInTheDocument();
   });
 });
+
+// X10-174 回归（v0.4.44 白屏修复）：后端某条命令在异常时序下返回 null 时，
+// 前端渲染期若直接读 .length / .map / Object.keys 会抛错；App 没有 ErrorBoundary，
+// React 渲染期抛错会卸载整树 → 全局按键失效、分类页无法切换（v0.4.43 用户实测）。
+// 修复：4 处 invoke 结果加 ?? [] / ?? {} 兜底。这里锁定：命令返回 null 时页面必须
+// 保持空态而非白屏，且侧栏导航仍可切换。
+describe("null-invoke regression: backend returning null must not blank the app", () => {
+  function renderWithNulls(nullCmds: string[]) {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (nullCmds.includes(cmd)) return Promise.resolve(null);
+      return baseInvoke(cmd);
+    });
+    render(<App />);
+  }
+
+  it("get_desktop_prefs returning null keeps the home page alive", async () => {
+    renderWithNulls(["get_desktop_prefs"]);
+    // buildDesktopPrefDevices 在组件体顶层执行 Object.keys(prefs)，prefs=null 会击穿所有页面。
+    expect(await screen.findByRole("heading", { name: "设备中心" })).toBeInTheDocument();
+    expect(screen.getByText("在电脑上安心使用手机")).toBeInTheDocument();
+  });
+
+  it("mirror_sessions returning null keeps navigation responsive", async () => {
+    renderWithNulls(["mirror_sessions"]);
+    // sessions.map 在组件体顶层执行，sessions=null 会击穿所有页面。
+    expect(await screen.findByRole("heading", { name: "设备中心" })).toBeInTheDocument();
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "镜像控制" }));
+    expect(await screen.findByRole("heading", { name: "会话参数" })).toBeInTheDocument();
+  });
+
+  it("companion_paired_devices returning null keeps the connect page alive", async () => {
+    renderWithNulls(["companion_paired_devices"]);
+    // pairedDevices.length 只在「连接与授权」页读取，切到该页才能触发潜在崩溃。
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
+    expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
+  });
+
+  it("list_trusted_wireless_devices returning null keeps the connect page alive", async () => {
+    renderWithNulls(["list_trusted_wireless_devices"]);
+    // trustedDevices.length 只在「连接与授权」页读取。
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
+    expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
+  });
+
+  it("all four commands returning null never blanks navigation across views", async () => {
+    renderWithNulls([
+      "get_desktop_prefs",
+      "mirror_sessions",
+      "companion_paired_devices",
+      "list_trusted_wireless_devices",
+    ]);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    expect(await screen.findByRole("heading", { name: "设备中心" })).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
+    expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "镜像控制" }));
+    expect(await screen.findByRole("heading", { name: "会话参数" })).toBeInTheDocument();
+  });
+});

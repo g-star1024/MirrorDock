@@ -1353,7 +1353,7 @@ function App() {
     async function poll() {
       try {
         const current = await invoke<MirrorSession[]>("mirror_sessions");
-        if (!disposed) { setSessions(current); setSessionError(null); }
+        if (!disposed) { setSessions(current ?? []); setSessionError(null); }
       } catch { if (!disposed) setSessionError("无法更新会话状态，请重新打开应用后检查。"); }
       try {
         const captured = await invoke<Recording | null>("current_recording");
@@ -1847,7 +1847,8 @@ function App() {
       }
       try {
         const prefs = await invoke<Record<string, DesktopPref>>("get_desktop_prefs");
-        if (!cancelled) setDesktopPrefs(prefs);
+        // 后端返回 null/异常形态时兜底为空表，避免渲染期 Object.keys(null) 崩溃白屏。
+        if (!cancelled) setDesktopPrefs(prefs ?? {});
       } catch (error) {
         if (!cancelled) {
           setSettingsNotice(errorMessage(error, "无法读取桌面模式配置。"));
@@ -2160,7 +2161,8 @@ function App() {
 
   async function refreshTrustedDevices() {
     try {
-      setTrustedDevices(await invoke<TrustedWirelessDevice[]>("list_trusted_wireless_devices"));
+      // 后端返回 null/异常形态时兜底为空数组，避免渲染期 trustedDevices.length 崩溃白屏。
+      setTrustedDevices((await invoke<TrustedWirelessDevice[]>("list_trusted_wireless_devices")) ?? []);
     } catch (error) {
       setTrustedDevices([]);
       setWirelessMessage(errorMessage(error, "无法读取本机已保存的无线设备列表。"));
@@ -2580,7 +2582,9 @@ function App() {
   // 已配对设备列表：进页面加载一次；配对/移除后手动刷新。
   async function loadPairedDevices() {
     try {
-      setPairedDevices(await invoke<PairedCompanion[]>("companion_paired_devices"));
+      // 后端返回 null/异常形态时兜底为空数组，避免渲染期 pairedDevices.length 崩溃白屏。
+      const devices = await invoke<PairedCompanion[]>("companion_paired_devices");
+      setPairedDevices(devices ?? []);
     } catch { /* 台账读不到就保持现有显示，不挡主流程。 */ }
   }
 
