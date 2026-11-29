@@ -1796,3 +1796,15 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **打点**：`railCollapsed` 变化 + 折叠按钮点击 + `⌘B` 快捷键 + cmdk 折叠动作（区分「按钮点击未生效」vs「setState 后样式未变」）。
 - **验证**：vitest 161/161（新增 X10-176 aria 防回归）；tsc；build；Playwright 重放首次复现场景：切回中文后 aria=「折叠侧栏」（修复前错位「展开侧栏」），0 console 错误。
 - **状态**：✅ **已发版 v0.4.48-beta（2026-11-29 16:28:58Z）**。commit `ffa886c`（代码）+ `55932fd`（版本/文档/台账）已推送 main；tag `v0.4.48-beta`（annotated）解引用指向 `55932fd`（发版时 HEAD，非幽灵）。CI run `46282672567` completed success；Release `462491373`，34 assets 全齐，latest.json version=0.4.48，四平台 url/signature 齐全，notes 以 `## 修复` 开头。**后续待用户升级实测**：侧边栏展开/收起是否正常（aria 错位已修）；若仍异常，导出运行日志（railCollapsed/折叠点击打点）精确定位。
+
+## X10-177 侧边栏窄窗口(≤1200px)无法收起/展开修复（2026-11-30 早间）
+- **用户报告**：v0.4.48 升级后「还是无法收起，展开」（截图：侧边栏展开态，折叠按钮无视觉反应）。
+- **诊断（实测铁证，非猜测）**：
+  - 本机运行日志 `~/Library/Application Support/com.mirrordock.desktop/logs/mirrordock.log`：23:05:56 起每次点击折叠按钮，`railCollapsed` state 都在 collapsed/expanded 间正常交替（15 次全成功）——**state/事件层完全正常**。
+  - 用户截图（最后一次打点 state=collapsed）视觉仍展开——**state 正常但渲染被 CSS 覆盖**，指向样式层。
+- **根因**：`@media (max-width: 1200px)`（1332/1721 行）`.workspace { grid-template-columns: 220/232px ... !important }` 覆盖 rail-collapsed 的 56px（1590/1591 普通规则无 !important）——窗口 ≤1200px 时侧边栏永远 220/232px。
+- **Playwright 复现**：修复前 1100px 窗口 collapsed=true 时 sideWidth=232px（未收起，wsCols="232px 868px"）；修复后 900/1100/1280px 三断点 collapsed→56px、expanded→232px 双向全通过。
+- **修复**：两处 @media (max-width:1200px) 内补 `.app-shell.rail-collapsed .workspace`（含 `:has(.right-rail)`）规则，同样加 `!important`。
+- **验证**：vitest 161/161、tsc、build；Playwright 逐断点双向确认。
+- **附带发现**：885 行 `@media(max-width:1100px)` 的 196px 规则被 1531 行 232px 普通规则覆盖（同优先级后者胜），疑似死规则，非本次范围，未动。
+- **状态**：commit `3fdeea2` 已提交，并入 v0.4.49-beta。**待用户升级实测**：侧边栏收起/展开是否恢复正常（尤其窗口较窄时）。
