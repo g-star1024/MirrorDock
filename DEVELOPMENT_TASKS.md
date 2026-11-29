@@ -1741,3 +1741,10 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **诚实边界**：非绝对路径 / 非 .mp4 / 文件不存在 / ffmpeg 缺失 / 转换失败，各自如实报错，不猜默认。
 - **验证**：cargo test **269/269**（新增 2 例）；clippy 0 warning；tsc 0 error；vitest **143/143**（新增 recording to gif 2 例）；Playwright 0 溢出 / 0 控制台错误（本机 ffmpeg 9.0.2 实测存在）。
 - **状态**：已并入 `v0.4.43-beta` 发版。commit `c5c7f47`（X10-168/169）+ `cee33c9`（X10-170）+ `64ce24f`（发版准备），CI run `46169878255` **completed success**，Release `461737578` 已发布（2026-11-28 17:38:48Z），**34 个资产全部 uploaded**；`latest.json` version=0.4.43（darwin-aarch64/x86_64、linux-x86_64、windows-x86_64）；README/官网版本同步 0.4.43。
+
+## X10-171 后端命令返回 null 导致整树白屏修复（v0.4.44，2026-11-29）
+- **用户报告**：装 v0.4.43 后「所有按键全部失效、分类页无法切换、应用无法正常运行」。
+- **根因**：4 处 `invoke` 结果直接 `setState` 且渲染期读 `.length` / `.map` / `Object.keys`——后端在异常时序下返回 `null` 时渲染期抛错；App 无 ErrorBoundary，React 渲染期抛错卸载整树 → 白屏、全局按键失效、分类页无法切换。崩溃栈 `Cannot read properties of null (reading 'find')`（`sessions.find`，App.tsx 1338）与 `Object.keys(null)`（`buildDesktopPrefDevices`）为直接证据。
+- **修复**：`get_desktop_prefs` / `mirror_sessions` / `companion_paired_devices` / `list_trusted_wireless_devices` 结果加 `?? {}` / `?? []` 兜底，异常形态按空态呈现（空表 / 空列表），不再白屏。App.tsx 4 处。
+- **验证**：vitest **148/148**（新增 null-invoke 回归 5 例：4 单命令 + 1 全命令，均断言页面不白屏、侧栏可切换）；tsc 0 error；**反向验证**（临时移除 4 处兜底 → 5 例全红、崩溃栈指向 sessions.find / Object.keys；恢复兜底 → 全绿）；Playwright 注入用户真实数据 20 视图全可切换 0 失败。
+- **状态**：commit `7fa1cee`（修复+测试）+ `e1222dd`（版本四件套 0.4.43→0.4.44 + 发版文档）+ `a6730ae`（README/官网同步 0.4.44）；tag `v0.4.44-beta` 已推送，CI 构建中（待核验 Release 后才可标 ✅）。
