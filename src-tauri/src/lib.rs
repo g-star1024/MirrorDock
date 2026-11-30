@@ -6064,7 +6064,9 @@ fn fetch_gallery_preview_with(
 ) -> Result<GalleryPreview, AppError> {
     let serial = validate_serial(&serial)?;
     let remote = validate_media_path(&remote_path)?;
-    let name = validate_transfer_name(&name)?;
+    // X10-178：预览**不**走 validate_transfer_name——它只用来取回文件的路径安全，
+    // 且 128 字符上限会拒绝长文件名（如电脑截图 `Screenshot_2026-...-53f6fefe.png`）。
+    // 预览只需扩展名（下方单独校验）；本地缓存名是 `image-{media_id}.{ext}`，不含原文件名。
     if kind != "image" {
         return Err(AppError::new(
             "gallery_preview_kind_invalid",
@@ -17504,6 +17506,35 @@ mod tests {
         let dump = "Display 0:\n  mDisplayId=0\n  mPrimaryDisplayDevice=内置屏幕\n\nDisplay 7:\n  mDisplayId=7\n  mPrimaryDisplayDevice=scrcpy\n";
         assert_eq!(find_scrcpy_display_id(dump), Some(7));
         assert_eq!(find_scrcpy_display_id("Display 0:\n  mPrimaryDisplayDevice=内置屏幕\n"), None);
+    }
+
+    #[test]
+    fn preview_accepts_long_filenames_rejected_by_transfer_validation() {
+        // X10-178：用户报告「png 缩略图不能正常显示（大量问号）」。疑似根因之一：
+        // fetch_gallery_preview 曾用 validate_transfer_name（128 字符上限）校验 name，
+        // 而电脑截图命名（如 Screenshot_2026-11-30_01-49-52-017Z-53f6fefe_<长随机>.png）
+        // 可能超过 128 字符 → 校验失败 → 问号占位。
+        // 本测试对比：旧校验（validate_transfer_name）拒绝长文件名；新逻辑（只取扩展名，
+        // 与 fetch_gallery_preview_with 6082-6092 一致的校验）接受。预览的本地缓存名是
+        // `image-{media_id}.{ext}`，不含原文件名，因此不需要完整文件名校验。
+        let long_name = format!(
+            "Screenshot_2026-11-30_01-49-52-017Z-53f6fefe_{}.png",
+            "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        );
+        assert!(long_name.len() > MAX_TRANSFER_NAME_LEN, "测试文件名必须超过 128 字符，实际 {}", long_name.len());
+        // 旧逻辑：validate_transfer_name 会拒绝超长文件名。
+        assert!(validate_transfer_name(&long_name).is_err(), "旧校验应拒绝超长文件名");
+        // 新逻辑：扩展名提取 + 校验（与 fetch_gallery_preview_with 一致），应接受。
+        let extension = Path::new(&long_name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("jpg");
+        assert_eq!(extension, "png");
+        assert!(extension.len() <= 8 && extension.bytes().all(|b| b.is_ascii_alphanumeric()));
+        // 含空格/中文的长文件名也应能取扩展名（预览不受文件名字符集限制）。
+        let spaced = "我的 截图 2026-11-30 01.49.52.png";
+        let ext = Path::new(spaced).extension().and_then(|v| v.to_str()).unwrap_or("jpg");
+        assert_eq!(ext, "png");
     }
 
     #[test]

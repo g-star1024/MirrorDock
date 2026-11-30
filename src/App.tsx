@@ -1087,6 +1087,12 @@ function App() {
   // X10-166 相册懒加载：首屏只渲染 120 条，避免 2000 条全量渲染卡顿；点「加载更多」再 +120。
   const [galleryLimit, setGalleryLimit] = useState(120);
   const GALLERY_PAGE = 120;
+  // X10-178 缩略图并发池：同时最多 4 个 fetch_gallery_preview，其余 FIFO 排队。
+  // 打开相册时 IntersectionObserver 会一次性触发首屏几十个缩略图加载，若不限并发，
+  // 几十个 adb pull 同时进行会卡顿 UI；限 4 个在飞，其余按序执行，不阻塞交互。
+  const GALLERY_PREVIEW_CONCURRENCY = 4;
+  const galleryPreviewQueueRef = useRef<string[]>([]);
+  const galleryPreviewInflightRef = useRef(0);
   // X10-130 按键映射：方案与绑定只保存在本机 localStorage。
   const [keymaps, setKeymaps] = useState<{ profiles: KeymapProfile[]; activeId: string | null }>(() => readKeymaps());
   const [capturingKey, setCapturingKey] = useState(false);
@@ -2864,6 +2870,9 @@ function App() {
     setGalleryPreviewPaths({});
     setGalleryPreviewLoading({});
     setGalleryPreviewFailed({});
+    // X10-178：刷新媒体库时清空缩略图并发队列与在飞计数，避免旧队列在新列表上误触发。
+    galleryPreviewQueueRef.current = [];
+    galleryPreviewInflightRef.current = 0;
     setGalleryLightbox(null);
     try {
       const items = await invoke<GalleryMedia[]>("list_gallery_media", { serial: transferDeviceSerial });
@@ -2931,10 +2940,35 @@ function App() {
   const galleryVideoCount = (galleryItems ?? []).filter((item) => item.kind === "video").length;
 
   // X10-162：缩略图只懒加载进入视口的图片，写应用缓存；失败保留占位，不反复重试。
-  async function loadGalleryPreview(path: string) {
+  // X10-178：加载改由并发池调度（enqueue→pump→run），一次渲染最多 4 个 adb pull 在飞，
+  // 其余 FIFO 排队，避免打开相册时首屏几十个缩略图并发拉取卡顿。
+  function enqueueGalleryPreview(path: string) {
     const item = galleryItems?.find((candidate) => candidate.path === path);
     if (!item || item.kind !== "image" || !transferDeviceSerial) return;
     if (galleryPreviewPaths[path] || galleryPreviewLoading[path] || galleryPreviewFailed[path]) return;
+    galleryPreviewQueueRef.current.push(path);
+    pumpGalleryPreview();
+  }
+
+  function pumpGalleryPreview() {
+    while (
+      galleryPreviewInflightRef.current < GALLERY_PREVIEW_CONCURRENCY &&
+      galleryPreviewQueueRef.current.length > 0
+    ) {
+      const path = galleryPreviewQueueRef.current.shift();
+      if (!path) break;
+      galleryPreviewInflightRef.current += 1;
+      void runGalleryPreview(path);
+    }
+  }
+
+  async function runGalleryPreview(path: string) {
+    const item = galleryItems?.find((candidate) => candidate.path === path);
+    if (!item || item.kind !== "image") {
+      galleryPreviewInflightRef.current = Math.max(0, galleryPreviewInflightRef.current - 1);
+      pumpGalleryPreview();
+      return;
+    }
     setGalleryPreviewLoading((previous) => ({ ...previous, [path]: true }));
     try {
       const preview = await invoke<GalleryPreview>("fetch_gallery_preview", {
@@ -2953,6 +2987,8 @@ function App() {
         delete next[path];
         return next;
       });
+      galleryPreviewInflightRef.current = Math.max(0, galleryPreviewInflightRef.current - 1);
+      pumpGalleryPreview();
     }
   }
 
@@ -3002,7 +3038,7 @@ function App() {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         const path = (entry.target as HTMLElement).dataset.galleryPreviewPath;
-        if (path) void loadGalleryPreview(path);
+        if (path) enqueueGalleryPreview(path);
         observer.unobserve(entry.target);
       }
     }, { rootMargin: "160px" });
