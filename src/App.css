@@ -1563,11 +1563,11 @@ h2 { font-size: var(--fs-16); }
 .nav-item:hover { background: var(--surface-2); color: var(--text); }
 .nav-item.active, .nav-item[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .nav-item.active .ic, .nav-item[aria-current="page"] .ic { color: var(--accent); }
-.nav-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-foot {
   border-top: 1px solid var(--line); padding: var(--sp-2); display: flex; align-items: center; gap: var(--sp-2); flex: none;
 }
-.side-foot .hint-line { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-foot .hint-line { display: block; font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-foot .spacer { margin-inline-start: auto; }
 /* 折叠态 56px（对齐预览 .app.side-alt） */
 .app-shell.rail-collapsed .nav-label,
@@ -1833,7 +1833,7 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
 }
 .gallery-thumb-video { flex-direction: column; gap: 2px; font-size: 20px; }
 .gallery-thumb-video small { font-size: 11px; }
-.gallery-thumb-name { font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery-thumb-name { display: block; font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gallery-lightbox {
   position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center;
   padding: 32px; background: rgba(4, 8, 18, .72);
@@ -1909,7 +1909,7 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
 /* X10-169 存储分析与文件搜索：目录占用条 + 搜索行 + 结果列表 */
 .storage-dir-list { margin: 12px 0 4px; display: flex; flex-direction: column; gap: 6px; }
 .storage-dir-row { display: grid; grid-template-columns: minmax(80px, 120px) minmax(0, 1fr) 56px; align-items: center; gap: 10px; }
-.storage-dir-name { color: var(--text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-dir-name { display: block; color: var(--text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .storage-dir-bar { height: 8px; border-radius: 4px; background: var(--surface-2, rgba(0,0,0,.06)); overflow: hidden; }
 .storage-dir-fill { display: block; height: 100%; border-radius: 4px; background: var(--accent, #4f7cff); }
 .storage-dir-size { color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -1917,5 +1917,5 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
 .phone-search-row input[type="search"] { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--border, rgba(0,0,0,.14)); border-radius: var(--radius, 12px); background: var(--surface, #fff); color: var(--text); font-size: 13px; }
 .phone-search-results { margin-top: 10px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .phone-search-item { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2, rgba(0,0,0,.03)); }
-.phone-search-name { color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.phone-search-path { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-search-name { display: block; color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-search-path { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
