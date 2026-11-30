@@ -1822,4 +1822,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - 预览移除 `validate_transfer_name`（只取扩展名 + 单独校验，本地缓存名 `image-{media_id}.{ext}` 不含原名，无路径风险）。
 - **验证**：cargo check、cargo test（新增 `preview_accepts_long_filenames_rejected_by_transfer_validation` 对比测试：旧校验拒绝 >128、新逻辑接受长名/空格/中文名）、vitest 161/161、tsc、build、Playwright 相册页冒烟 0 console 错误。
 - **视频缩略图**：当前为占位封面（X10-162 设计决策「Android 无稳定 adb 只读视频缩略图接口」）；需真实缩略图可后续评估 ffmpeg 抽帧（需跨平台捆绑 + LGPL 合规）。
-- **状态**：commit `d692cec` 已提交，并入 v0.4.50-beta。**待用户升级实测**：① 相册卡顿是否改善；② 重连截图时那台设备，确认长文件名问号是否消失（若仍在，问号根因是 pull 失败/文件不存在，需进一步定位）。
+- **状态**：✅ **已发版 v0.4.50-beta（2026-11-30 02:28:24Z）**。commit `d692cec`（代码）+ `7c66822`（版本/文档/台账）已推送 main；tag `v0.4.50-beta`（annotated，object `3a7a1473`）解引用指向 `7c66822`（发版时 HEAD，非幽灵）。CI run `46339684277` completed success；Release `462845905`，34 assets 全齐，latest.json version=0.4.50，四平台 url/signature 齐全，notes 以 `## 修复` 开头。**后续待用户升级实测**：① 相册卡顿是否改善；② 重连截图时那台设备，确认长文件名问号是否消失（若仍在，问号根因是 pull 失败/文件不存在，需进一步定位）。
