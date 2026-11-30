@@ -1,23 +1,23 @@
 {
-  "version": "0.4.50",
-  "notes": "## 修复\n\n### 相册缩略图并发卡顿（X10-178）\n\n**现象**：进入相册卡顿、打开后加载又卡顿。\n\n**根因**：打开相册时，懒加载观察器一次性触发首屏几十个缩略图加载，且**没有并发限制**——几十个 `adb pull` 同时进行，卡顿界面。\n\n**修复**：缩略图加载改为**并发池调度**（同时最多 4 个在飞，其余按序排队），一次渲染不再几十个并发拉取，界面保持流畅。\n\n### PNG 缩略图大量问号（X10-178）\n\n**现象**：部分 PNG（尤其是长文件名的电脑截图，如 `Screenshot_2026-11-30_...png`）缩略图显示「?」，无法预览。\n\n**根因（疑似）**：缩略图预览对文件名做了「取回文件」级别的完整校验（含 128 字符上限），长文件名被拒绝 → 预览失败显示问号。\n\n**修复**：预览不再做完整文件名校验（预览只需扩展名，本地缓存名不含原文件名，无路径安全风险），扩展名仍单独校验。长文件名现在可以正常预览。\n\n### 说明\n\n- 视频缩略图当前仍为占位封面（「Android 没有稳定的 adb 只读视频缩略图接口」，设计决策）；需要真实视频缩略图可后续评估 ffmpeg 抽帧方案。",
-  "pub_date": "2026-11-30T02:28:31Z",
+  "version": "0.4.51",
+  "notes": "## 修复\n\n### 相册缩略图文件名重叠 / 溢出（X10-179）\n\n**现象**：相册缩略图下方的长文件名（如 `Screenshot_2026-...png`）完整单行显示、无省略号，横向溢出并覆盖到相邻单元格的文件名，视觉上「全部覆盖在一起」。\n\n**根因**：缩略图名是 `<span>`，其裁切（`overflow:hidden + text-overflow:ellipsis`）依赖父级 `<button>` 的 `display:flex` 把它块级化；而 `<button>` 的 flex 在 **WebKit**（macOS 客户端内嵌 WKWebView）存在已知布局问题——flex 失效时 `<span>` 退化为 `inline`。`overflow:hidden`/`text-overflow:ellipsis` **只对块级元素生效**，而 `white-space:nowrap` 对 inline 仍生效，于是长名**单行不换行、横向溢出**。Chromium 能正确块级化 flex 子项，因此该问题只在 macOS 客户端出现，浏览器端复现不出来。\n\n**修复**：给承载文件名裁切的 `<span>` 补 `display:block` 兜底，不再依赖父级 flex 块级化；并全站扫描修复 5 处同构隐患（同为 `<span>` + nowrap + 裁切三件套但缺 `display:block`）——`phone-search-name`、`phone-search-path`、`nav-label`、`storage-dir-name`、`side-foot .hint-line`。",
+  "pub_date": "2026-11-30T07:49:24Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTUrTC9haGRXR2JYeU83amFhdGtaaDQwK0htblFMZ2xpM0s2QWhHeW5FSUpUOGI0Mi8rck9iS3ZhOHp5azY0c1IyZW1EdCs5VUZKSWNVWnF5Ulk0YUFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDA1NDU1CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUwCnp0VjRJdkdIQ1FqdCs0S1FRSys1aUtiUWpvQ3JIajhxdDVkOE1Lc3JVZi80WXU4SjZLMjZnQVhhc1dJdWVJSGxzTGVsRG85NVJJUmNFVlhjTVVTZURBPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.50-beta/MirrorDock_0.4.50_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTlNWHNXa2VOUHdZM21aNjNkNW9BL1BweklXVFQ1dHdwM1hTUFd2eDF5Y29IZER1OEVVRW9Ub3dXRlNObGMzQWR4ZCt4K0ZzMFdwWFJCNE4xY1RScXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0NDcyCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUxCkRHYVVvNHNiV0JNS2UvZDhKaklxYnQxa0J4UW5ZcXRHOWxHWXFuRWRLTEI5Q1hVQVhONjhIaDNsTXhnd095c2w5MGZPSkc5SU9qTGlrNUJ3S0lmZUJRPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTJKZk9CVThrbWVveVpjdmh5ZEJ6c3RYSStNdktWbUhjWFcrMkRnT0Nwem5oQjdGZDUxd005Sk1OSUw5RlZYY09aZzh1d1BWUFdmUDJyckR0bGJNR1FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDA1NjUxCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUwCmwvQkg4cjF0WjQxRjJrTVB2ZjlvaWd2eWc1U3Nta2VLZHFNWXJWVy96c29jK1hub250OWxHams5dnNLbEx3Q1VJdmp0ay8yWC84b0ZpSDZSTG03a0JRPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.50-beta/MirrorDock_0.4.50_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXlhWXFoRUtpUG1QYTFZQkM5TW9FTzhpWWoxampNL0x5N2JMc0xYZWxsY2sxcHYyYUNETVlWTThIWnJzck55S0ZrLzVIbXRhVVJEV05EYUdLNjhlbGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0OTEzCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUxCkN3aU9OVWJIU0pIU2FwTzM5N3JuZldVZVBMWktkL2ZlT1pVbnVoTDFYdGVwV3Y1OXFSVlZUeXpPU1VVc3RRQ1ZlcWhhRnp4M1BvUHAwSFE5NUhEZkRRPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_x64.app.tar.gz"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXhhY0FFNEt0TmRoT2pENHQzaU95OXJjNG5pbStNR0hkenBWYmtvU3l4SlJ5Q1JWaEhIcG9BT2VWWDBWK3YzOTc3dkU1WUhzTEVnZUZPN1p5T0JhV2dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDA1NTc3CWZpbGU6TWlycm9yRG9ja18wLjQuNTBfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNTAKZUEvRG0yaUprSzVxTWp4eUp2ejdkbzFCY1dYRSs5amQxVjdVYll0VmF3azhlY1NoOGo4UWRmalNBTVQrTzdIMUFvUnM1TWtUWXduTVNRSFVZYUpSQ3c9PQo=",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.50-beta/MirrorDock_0.4.50_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTNwUFpSQkdodDd6bUUrRVord3B3Nk85S0xVN3JJclBWTERFVnlNRjl1Y1FQZ2NXK2lJZXpPcE5xSVZmYlRtcE45bmR2MmZDNnFYd1ZRQ0pTWjVKR0FVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0NzY1CWZpbGU6TWlycm9yRG9ja18wLjQuNTFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNTEKeUkrTFlpaW40dGVoOGduV0FZcGlmWHpoMUdCeVBhR294WUdCN29Qams3VnB6eTcxakRuZERLejN0bFM0My9kWXZmU0YrWGdtdGZUeFg5d1lmYzd0QUE9PQo=",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_amd64.AppImage"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTkvQmRJMmt3NFhiS3QrRk9odlVHZG04cVcydXNnMmNJNjBoMTY0VWpJcGMxRHQ5ZUVPZkVKdkNreXBoZUJyZU45NjZxTmVHdm5mTWVCU2RVamtDemdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDA1NjI2CWZpbGU6TWlycm9yRG9ja18wLjQuNTBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC41MApFNzV2Wk1YZ1FOUUN1THZyOXIvQ2NGZEFNQWFGUmZGeUNXOGJScHJ3dFhkZnFHYy82WW1teW5EQmQ1cllDTVJIVDFOaEh5R0tKcVhrWEdUTXM2YmZEUT09Cg==",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.50-beta/MirrorDock_0.4.50_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTE2KzFhY2NNek9qZ1hwTUtURVBVRlpJMFgvcmJjdnRLWXFNcDljTVM3KzdVZFhNQ0FhRUdZbXVZdUxBVDJUdWpSOGRTU1V6WTZtT3d4NlRoSnYzdkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0ODY3CWZpbGU6TWlycm9yRG9ja18wLjQuNTFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC41MQovNlNvS1F3N3h6UVdNSG5YVjh3WlpjSHRReXpKdytnRWdOOFNaVTRXVjVuQzNrNE85czM4dkxPVmpVeEc4SzRLTWEzY3pYb2xqMWtWMWJIemtpdkFDdz09Cg==",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_x64-setup.exe"
     }
   }
 }
