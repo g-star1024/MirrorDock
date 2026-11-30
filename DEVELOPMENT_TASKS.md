@@ -1808,3 +1808,18 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：vitest 161/161、tsc、build；Playwright 逐断点双向确认。
 - **附带发现**：885 行 `@media(max-width:1100px)` 的 196px 规则被 1531 行 232px 普通规则覆盖（同优先级后者胜），疑似死规则，非本次范围，未动。
 - **状态**：✅ **已发版 v0.4.49-beta（2026-11-29 23:47:24Z）**。commit `3fdeea2`（代码）+ `2ea0b00`（版本/文档/台账）已推送 main；tag `v0.4.49-beta`（annotated，object `73ffc3a8`）解引用指向 `2ea0b00`（发版时 HEAD，非幽灵）。CI run `46322838759` completed success；Release `462757786`，34 assets 全齐，latest.json version=0.4.49，四平台 url/signature 齐全，notes 以 `## 修复` 开头。**后续待用户升级实测**：侧边栏收起/展开是否恢复正常（窗口较窄时尤其）。
+
+## X10-178 相册缩略图并发卡顿 + 长文件名预览失败修复（2026-11-30 早间）
+- **用户报告**：进入相册卡顿、打开后加载又卡顿、png 缩略图大量问号、视频只有占位封面。
+- **诊断（实测，非猜测）**：
+  - 真机 chopin（M2104K10AC，无线调试）实测：`adb pull` png/jpg 均成功（0.67s/2.13s），`content query` 1.3s；`list_gallery_media` 是 Tauri 同步命令（后台线程池运行，不阻塞 UI）。
+  - **卡顿根因**：打开相册时 IntersectionObserver 一次性触发首屏几十个 `fetch_gallery_preview`，**无并发限制** → 几十个 adb pull 同时进行卡顿 UI（「打开后加载又卡顿」）。
+  - **问号根因（疑似）**：`fetch_gallery_preview_with` 用 `validate_transfer_name`（128 字符上限）校验 name，电脑截图命名（`Screenshot_2026-...-53f6fefe_<长随机>.png`）可能超 128 → 校验失败 → 问号。
+  - **文件名乱成一堆**：Playwright CSS 探针验证 `.gallery-thumb-name` 是单行 + ellipsis 截断（height=1 行，scrollW 289>clientW 103）——**CSS 正确**，用户感知是长文件名密集截断的视觉拥挤，非布局 bug。
+  - **用户截图设备**：截图文件名（`Screenshot_2026-11-30_01-49-52-017Z-53f6fefe.png`）**不在 chopin MediaStore**（chopin 只有 ca/l/IMG/wx_camera/Screenshot_2026-07~11.jpg），截图时连接的是**另一台设备**（恰好也 61 图 3 视频）。
+- **修复**：
+  - 缩略图并发池（`GALLERY_PREVIEW_CONCURRENCY=4`），enqueue→pump→run FIFO，一次最多 4 个在飞，其余排队；刷新媒体库清空队列与在飞计数。
+  - 预览移除 `validate_transfer_name`（只取扩展名 + 单独校验，本地缓存名 `image-{media_id}.{ext}` 不含原名，无路径风险）。
+- **验证**：cargo check、cargo test（新增 `preview_accepts_long_filenames_rejected_by_transfer_validation` 对比测试：旧校验拒绝 >128、新逻辑接受长名/空格/中文名）、vitest 161/161、tsc、build、Playwright 相册页冒烟 0 console 错误。
+- **视频缩略图**：当前为占位封面（X10-162 设计决策「Android 无稳定 adb 只读视频缩略图接口」）；需真实缩略图可后续评估 ffmpeg 抽帧（需跨平台捆绑 + LGPL 合规）。
+- **状态**：commit `d692cec` 已提交，并入 v0.4.50-beta。**待用户升级实测**：① 相册卡顿是否改善；② 重连截图时那台设备，确认长文件名问号是否消失（若仍在，问号根因是 pull 失败/文件不存在，需进一步定位）。
