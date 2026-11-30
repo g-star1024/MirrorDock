@@ -1823,3 +1823,15 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：cargo check、cargo test（新增 `preview_accepts_long_filenames_rejected_by_transfer_validation` 对比测试：旧校验拒绝 >128、新逻辑接受长名/空格/中文名）、vitest 161/161、tsc、build、Playwright 相册页冒烟 0 console 错误。
 - **视频缩略图**：当前为占位封面（X10-162 设计决策「Android 无稳定 adb 只读视频缩略图接口」）；需真实缩略图可后续评估 ffmpeg 抽帧（需跨平台捆绑 + LGPL 合规）。
 - **状态**：✅ **已发版 v0.4.50-beta（2026-11-30 02:28:24Z）**。commit `d692cec`（代码）+ `7c66822`（版本/文档/台账）已推送 main；tag `v0.4.50-beta`（annotated，object `3a7a1473`）解引用指向 `7c66822`（发版时 HEAD，非幽灵）。CI run `46339684277` completed success；Release `462845905`，34 assets 全齐，latest.json version=0.4.50，四平台 url/signature 齐全，notes 以 `## 修复` 开头。**后续待用户升级实测**：① 相册卡顿是否改善；② 重连截图时那台设备，确认长文件名问号是否消失（若仍在，问号根因是 pull 失败/文件不存在，需进一步定位）。
+
+## X10-179 相册缩略图文件名重叠/溢出修复（2026-11-30 午后）
+- **用户报告**：相册缩略图下方长文件名（`Screenshot_2026-...png`、`mexport1793...`）完整单行、无省略号，横向溢出并覆盖到相邻单元格文件名；用户明确「我运行的是新版 0.4.50」。
+- **诊断（实测铁证，非猜测）**：
+  - 放大用户截图：文件名完整单行无省略号、从单元格横向溢出与邻名首尾重叠——典型 `nowrap` 生效但缺 `overflow:hidden` 的症状。
+  - 但源码 `.gallery-thumb-name` 自 v0.4.40 起就带 `overflow:hidden + ellipsis + nowrap` 三件套，且用户 App 二进制内嵌 asset 指纹（`index-BEjdjTbE.js`/`index-C_pEemF8.css`）与本地 dist 完全一致 → **代码层 CSS 不缺**。
+  - 用户「当前 14:30 截图仍重叠」排除旧进程；Chromium 复现始终干净 → **指向 WKWebView（WebKit）特有渲染**。
+  - **根因**：`.gallery-thumb` 是 `<button>`（App.tsx:5400，`display:flex`）；`.gallery-thumb-name` 是 `<span>`（App.tsx:5415）。`<button>` 的 `display:flex` 在 WebKit 有已知 bug（按钮内容包匿名盒、flex 不可靠）→ 失效时 span 不块级化、退化 `inline`。`overflow:hidden`/`ellipsis` 只对块级生效、`nowrap` 对 inline 仍生效 → 长名单行溢出（90px 撑到 595px，溢出 104px 按钮）。
+  - **三步对照实验**（Playwright 真实 dist，长名 `Screenshot_2026-11…`）：基线 `display:block/90px/无溢出` → 模拟 flex 失效（`.gallery-thumb{display:block}`）`inline/595px/溢出` → 加 `.gallery-thumb-name{display:block}` `block/90px/无溢出`。因果链闭合。
+- **修复**：`.gallery-thumb-name` 加 `display:block` 兜底（不再依赖父 flex 块级化）；全站扫描发现并一并修复 5 处同构隐患（`<span>`+nowrap+裁切三件套+缺 display:block）：`.phone-search-name`、`.phone-search-path`、`.nav-label`、`.storage-dir-name`、`.side-foot .hint-line`——全部补 `display:block`（纯兜底，零视觉回归）。
+- **验证**：`pnpm build`（tsc+vite）exit 0（新 asset `index-Rp1Hjg6J.js`+`index-BHugCE9e.css`）；`pnpm vitest run` 161/161 全绿；Playwright 修复后基线 + 模拟 WebKit flex 失效**两种状态均 `display:block/90px/零溢出`**；截图 `walk-album-fixed.png` 长名全部省略号截断、无重叠。
+- **状态**：⏳ 代码已修、已本地验证，待提交与发版（tag 推送后 CI 构建，核验后补 Release ID）。**后续待用户升级实测**：相册长文件名是否不再重叠/溢出（macOS 客户端尤其）。
