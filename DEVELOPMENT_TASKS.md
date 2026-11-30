@@ -1807,4 +1807,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **修复**：两处 @media (max-width:1200px) 内补 `.app-shell.rail-collapsed .workspace`（含 `:has(.right-rail)`）规则，同样加 `!important`。
 - **验证**：vitest 161/161、tsc、build；Playwright 逐断点双向确认。
 - **附带发现**：885 行 `@media(max-width:1100px)` 的 196px 规则被 1531 行 232px 普通规则覆盖（同优先级后者胜），疑似死规则，非本次范围，未动。
-- **状态**：commit `3fdeea2` 已提交，并入 v0.4.49-beta。**待用户升级实测**：侧边栏收起/展开是否恢复正常（尤其窗口较窄时）。
+- **状态**：✅ **已发版 v0.4.49-beta（2026-11-29 23:47:24Z）**。commit `3fdeea2`（代码）+ `2ea0b00`（版本/文档/台账）已推送 main；tag `v0.4.49-beta`（annotated，object `73ffc3a8`）解引用指向 `2ea0b00`（发版时 HEAD，非幽灵）。CI run `46322838759` completed success；Release `462757786`，34 assets 全齐，latest.json version=0.4.49，四平台 url/signature 齐全，notes 以 `## 修复` 开头。**后续待用户升级实测**：侧边栏收起/展开是否恢复正常（窗口较窄时尤其）。
