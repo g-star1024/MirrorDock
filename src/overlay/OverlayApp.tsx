@@ -33,6 +33,8 @@ interface OverlayAppProps {
   onExit: () => void;
   /** 激光笔模式下，点击映射到设备坐标后转发（注入 tap）。 */
   onTap?: (devicePoint: Point) => void;
+  /** 白板模式下，一笔画完时把笔画点映射到设备坐标后转发（注入轨迹）。 */
+  onStroke?: (devicePoints: Point[]) => void;
 }
 
 const TOOLS: { id: Tool; label: string; title: string }[] = [
@@ -45,7 +47,7 @@ const TOOLS: { id: Tool; label: string; title: string }[] = [
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#007aff", "#af52de", "#ffffff"];
 const SIZES = [2, 4, 8];
 
-export function OverlayApp({ mode, size, deviceSize, onExit, onTap }: OverlayAppProps) {
+export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke }: OverlayAppProps) {
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState(COLORS[0]);
   const [strokeSize, setStrokeSize] = useState(4);
@@ -53,6 +55,9 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap }: OverlayApp
   const [draft, setDraft] = useState<Stroke | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
   const [tapPoint, setTapPoint] = useState<Point | null>(null);
+  // 白板「注入到设备」：默认关闭（避免画一笔就误触设备 UI），开启后每画完一笔
+  // 即把该笔触摸轨迹注入设备（演示者可在设备上同步标注）。
+  const [injectEnabled, setInjectEnabled] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const localToDevice = useCallback(
@@ -97,9 +102,13 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap }: OverlayApp
   const endStroke = useCallback(() => {
     if (mode === "whiteboard" && draft) {
       setStrokes((prev) => pushStroke(prev, draft));
+      // 注入到设备：把该笔所有点映射到设备像素坐标后转发（演示者在设备上复现轨迹）。
+      if (injectEnabled && onStroke && draft.points.length >= 2) {
+        onStroke(draft.points.map((p) => localToDevice(p.x, p.y)));
+      }
       setDraft(null);
     }
-  }, [mode, draft]);
+  }, [mode, draft, injectEnabled, onStroke, localToDevice]);
 
   useEffect(() => {
     // 切换 tool/color/size 时清理草稿（避免属性错配）。
@@ -188,6 +197,16 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap }: OverlayApp
         </div>
         {mode === "whiteboard" && (
           <>
+            <button
+              type="button"
+              className={`overlay-btn overlay-inject${injectEnabled ? " active" : ""}`}
+              aria-pressed={injectEnabled}
+              aria-label="注入到设备"
+              title="把画的一笔同步注入到手机屏幕（演示者可在设备上复现轨迹）"
+              onClick={() => setInjectEnabled((v) => !v)}
+            >
+              注入
+            </button>
             <button type="button" className="overlay-btn" onClick={undo} disabled={!hasStrokes} aria-label="撤销">
               ↩
             </button>
@@ -204,7 +223,7 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap }: OverlayApp
       <div className="overlay-hint">
         {mode === "laser"
           ? "激光笔：移动显示指示点；点击将转发到手机（仅指示）。"
-          : "白板：按住拖动画笔；切换笔型/颜色/粗细；↩ 撤销 · ⌫ 清空。"}
+          : "白板：按住拖动画笔；切换笔型/颜色/粗细；「注入」开启后每画完一笔同步到手机屏幕；↩ 撤销 · ⌫ 清空。"}
       </div>
     </div>
   );

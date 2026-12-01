@@ -99,4 +99,31 @@ describe("OverlayApp whiteboard mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "退出标注" }));
     expect(onExit).toHaveBeenCalled();
   });
+
+  it("does not inject by default until the inject toggle is enabled", () => {
+    const onStroke = vi.fn();
+    render(<OverlayApp mode="whiteboard" size={size} deviceSize={deviceSize} onExit={vi.fn()} onStroke={onStroke} />);
+    const canvas = screen.getByTestId("overlay-canvas");
+    fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: 150 });
+    fireEvent.pointerUp(canvas);
+    // 默认「注入」关闭：画一笔不触发注入。
+    expect(onStroke).not.toHaveBeenCalled();
+  });
+
+  it("injects a mapped stroke when the toggle is on", () => {
+    const onStroke = vi.fn();
+    render(<OverlayApp mode="whiteboard" size={size} deviceSize={deviceSize} onExit={vi.fn()} onStroke={onStroke} />);
+    // 开启「注入到设备」。
+    fireEvent.click(screen.getByRole("button", { name: "注入到设备" }));
+    const canvas = screen.getByTestId("overlay-canvas");
+    fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300 });
+    fireEvent.pointerMove(canvas, { clientX: 800, clientY: 600 });
+    fireEvent.pointerUp(canvas);
+    expect(onStroke).toHaveBeenCalledTimes(1);
+    const points = onStroke.mock.calls[0][0] as { x: number; y: number }[];
+    // 400/800→0.5*1080=540；300/600→0.5*2400=1200；800/800→1*1080=1080；600/600→1*2400=2400。
+    expect(points[0]).toEqual({ x: 540, y: 1200 });
+    expect(points[points.length - 1]).toEqual({ x: 1080, y: 2400 });
+  });
 });

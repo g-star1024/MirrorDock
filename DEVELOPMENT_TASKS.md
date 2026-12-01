@@ -1958,3 +1958,11 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：vitest `OverlayApp whiteboard mode`（笔画绘制/撤销/清空/矩形/退出）；Playwright overlay.html whiteboard 页 0 错误。
 - **真机验收**：overlay 对齐精度 + 坐标映射注入（阶段3）——待用户真机，如实标注。
 - **状态**：代码落地 main 本地，**未发版**；**真机未验**。
+
+## X10-192 白板注入（投屏演示增强 · 阶段3-⑥，笔画→设备 touch 轨迹）（2026-12-01 深夜）
+- **范围**：把 overlay 白板上画的一笔映射到设备像素坐标后，以 touch 轨迹（逐段 `input swipe`）在设备上复现——演示者在镜像窗口白板画线，设备屏幕（如打开的绘图/演示应用）同步出现该手势轨迹。**注入默认关闭**（避免画一笔就误触设备 UI），白板工具条「注入」开关显式开启后每画完一笔自动注入。
+- **实现（后端）**：`inject_device_stroke` 命令（`_with` 版本可测）——`StrokePoint`（设备像素坐标，前端 `mapLocalToDevice` 已映射）→ `decimate_stroke` 抽稀（相邻欧氏距离 <8px 合并去抖动 + 超过 **64 段上限**均匀抽样保首尾）→ 按段长分配总时长逐段 `inject_device_input(["swipe",...])`；坐标逐一校验 0..=9999、时长 50..=60000（fail-closed）；空笔画 `stroke_empty` / 单点 `stroke_too_short` / 越界 `input_coord_invalid` 结构化拒绝；日志只记 serial 与结果（标注内容不入日志）。走既有 adb 固定 argv 通道。
+- **实现（前端）**：`OverlayApp` 加 `onStroke` 回调 + `injectEnabled` 开关（默认 false，工具条「注入」按钮 aria-pressed）；`endStroke` 时把笔画点经 `localToDevice` 映射后转发；`main.tsx` `stroke()` → `invoke("inject_device_stroke", { serial, points, durationMs })`，时长按路径长估算（≈0.5px/ms，clamp 50..3000）。
+- **验证**：`cargo test` **292/292**（+`stroke_injection_decimates_segments_and_rejects_bad_input`：抽稀/段数上限/空·单点/越界/非法时长）；clippy 干净；vitest **180/180**（+2：默认不注入、开启后映射正确 540/1200→1080/2400）；build exit 0；Playwright 走查 overlay whiteboard：开启「注入」画一笔 → mock 捕获 `inject_device_stroke` **6 点、首点 {135,400}（=100/800×1080, 100/600×2400 映射正确）、durationMs 1689**，0 console 错误（截图 walk-phase2-inject.png，「注入」按钮高亮 + 笔画渲染 + 提示含「注入」）。
+- **真机验收**：注入轨迹在设备屏幕上的**实际呈现**（逐段 swipe 的连续性/平滑度、慢笔画是否有断触）——沙箱只能验证调用链与坐标映射，**待用户真机**，如实标注。
+- **状态**：代码落地 main 本地，**未发版**；**真机未验**（注入链路已验，设备端呈现未验）。

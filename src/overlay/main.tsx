@@ -81,6 +81,19 @@ function OverlayRoot() {
     }
   };
 
+  // 白板笔画注入：把设备坐标点序列发给后端，后端抽稀后逐段 swipe 在设备上复现。
+  const stroke = (devicePoints: { x: number; y: number }[]) => {
+    if (!config.serial || devicePoints.length < 2) return;
+    const hasTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (hasTauri) {
+      void invoke("inject_device_stroke", {
+        serial: config.serial,
+        points: devicePoints.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+        durationMs: strokeDuration(devicePoints),
+      }).catch(() => undefined);
+    }
+  };
+
   return (
     <OverlayApp
       mode={config.mode}
@@ -88,8 +101,19 @@ function OverlayRoot() {
       deviceSize={deviceSize ?? { width: 0, height: 0 }}
       onExit={exit}
       onTap={tap}
+      onStroke={stroke}
     />
   );
+}
+
+// 注入时长按笔画路径长估算（约 0.5 px/ms），限制在 50..=3000ms。
+function strokeDuration(points: { x: number; y: number }[]): number {
+  if (points.length < 2) return 100;
+  let len = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    len += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+  }
+  return Math.max(50, Math.min(3000, Math.round(len / 0.5)));
 }
 
 createRoot(document.getElementById("root")!).render(<OverlayRoot />);

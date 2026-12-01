@@ -6533,6 +6533,130 @@ fn inject_device_swipe_with(
 }
 
 // ---------------------------------------------------------------------------
+// 白板笔画注入（阶段3-⑥，X10-192）：把 overlay 上画的笔画映射到设备坐标后，
+// 以 touch 轨迹（逐段 swipe）在设备上复现。这是演示增强——演示者可在镜像窗口
+// 白板上画线，设备屏幕上（如打开的绘图/演示应用）同步出现该手势轨迹。
+//
+// 注入走既有 adb `input swipe` 通道（固定 argv，fail-closed）。段数抽稀 + 上限
+// 防止超长笔画产生几十上百条命令拖慢设备；坐标逐一校验（0..=9999）。
+// ---------------------------------------------------------------------------
+
+/// 笔画注入的段数上限（防滥用：超长自由绘制只保留均匀抽样的轨迹点）。
+const MAX_STROKE_SEGMENTS: usize = 64;
+/// 相邻两点间距小于该值（设备像素）则合并（去抖动，减少段数）。
+const MIN_SEGMENT_DISTANCE: f64 = 8.0;
+
+/// 白板笔画的一个点（设备像素坐标，已由前端 `mapLocalToDevice` 映射）。
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct StrokePoint {
+    pub x: i64,
+    pub y: i64,
+}
+
+/// 对笔画点做抽稀 + 段数上限，返回适合逐段 swipe 的点序列（保首尾）。
+///
+/// - 坐标逐一校验（0..=9999），越界即拒绝（fail-closed，不猜）。
+/// - 相邻欧氏距离 < `MIN_SEGMENT_DISTANCE` 的中间点合并（去抖动）。
+/// - 超过 `MAX_STROKE_SEGMENTS` 时均匀抽样，保留首尾。
+fn decimate_stroke(points: &[StrokePoint]) -> Result<Vec<StrokePoint>, AppError> {
+    if points.is_empty() {
+        return Err(AppError::new(
+            "stroke_empty",
+            "笔画没有坐标点。",
+            "请确认已绘制至少一个点后重试。",
+        ));
+    }
+    for p in points {
+        validate_inject_coord(p.x)?;
+        validate_inject_coord(p.y)?;
+    }
+    let mut out: Vec<StrokePoint> = Vec::with_capacity(points.len().min(MAX_STROKE_SEGMENTS + 1));
+    for p in points {
+        if let Some(last) = out.last() {
+            let dx = (p.x - last.x) as f64;
+            let dy = (p.y - last.y) as f64;
+            if (dx * dx + dy * dy).sqrt() < MIN_SEGMENT_DISTANCE {
+                continue;
+            }
+        }
+        out.push(p.clone());
+    }
+    // 抽稀后可能只剩 1 点（全段密集），保首尾两端确保可 swipe。
+    if out.len() == 1 && points.len() > 1 {
+        out.push(points[points.len() - 1].clone());
+    }
+    if out.len() > MAX_STROKE_SEGMENTS {
+        let step = (out.len() - 1) as f64 / (MAX_STROKE_SEGMENTS - 1) as f64;
+        let mut sampled = Vec::with_capacity(MAX_STROKE_SEGMENTS);
+        for i in 0..MAX_STROKE_SEGMENTS {
+            let idx = (i as f64 * step).round() as usize;
+            sampled.push(out[idx].clone());
+        }
+        out = sampled;
+    }
+    Ok(out)
+}
+
+/// 笔画路径总长（欧氏距离逐段累加），用于按段长分配时长。
+fn stroke_path_length(points: &[StrokePoint]) -> f64 {
+    points
+        .windows(2)
+        .map(|w| {
+            let dx = (w[1].x - w[0].x) as f64;
+            let dy = (w[1].y - w[0].y) as f64;
+            (dx * dx + dy * dy).sqrt()
+        })
+        .sum()
+}
+
+/// 白板笔画注入（`_with` 版本，便于单测）。
+fn inject_device_stroke_with(
+    runtimes: &AppRuntimes,
+    serial: String,
+    points: Vec<StrokePoint>,
+    duration_ms: i64,
+) -> Result<(), AppError> {
+    let serial = validate_serial(&serial)?;
+    let duration_ms = validate_inject_duration(duration_ms)?;
+    let segments = decimate_stroke(&points)?;
+    if segments.len() < 2 {
+        return Err(AppError::new(
+            "stroke_too_short",
+            "笔画太短，无法注入。",
+            "请画长一些的轨迹再注入。",
+        ));
+    }
+    let total_len = stroke_path_length(&segments);
+    let segment_count = (segments.len() - 1) as i64;
+    for w in segments.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        let seg_len = if total_len > 0.0 {
+            let dx = (b.x - a.x) as f64;
+            let dy = (b.y - a.y) as f64;
+            (dx * dx + dy * dy).sqrt()
+        } else {
+            0.0
+        };
+        // 按段长分配总时长；总长为 0（所有点重合，理论上被抽稀拦住）时均分。
+        let seg_dur = if total_len > 0.0 {
+            (seg_len / total_len * duration_ms as f64) as i64
+        } else {
+            duration_ms / segment_count
+        };
+        let seg_dur = seg_dur.clamp(50, duration_ms);
+        let (ax, ay, bx, by, sd) = (
+            a.x.to_string(),
+            a.y.to_string(),
+            b.x.to_string(),
+            b.y.to_string(),
+            seg_dur.to_string(),
+        );
+        inject_device_input(runtimes, &serial, &["swipe", &ax, &ay, &bx, &by, &sd])?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // 安装 APK：把用户选中的安装包直接装到手机上
 // ---------------------------------------------------------------------------
 
@@ -10486,6 +10610,23 @@ fn inject_device_swipe(
     result
 }
 
+/// 注入一条白板笔画（阶段3-⑥，X10-192）：把 overlay 白板上画的一笔以 touch 轨迹
+/// 在设备上复现。`points` 是设备像素坐标（前端已映射），逐段 swipe 注入。
+/// 段数由后端抽稀 + 上限约束（≤64 段），防超长笔画拖慢设备。
+#[tauri::command]
+fn inject_device_stroke(
+    runtimes: State<AppRuntimes>,
+    log: State<DiagnosticsLog>,
+    serial: String,
+    points: Vec<StrokePoint>,
+    duration_ms: i64,
+) -> Result<(), AppError> {
+    let result = inject_device_stroke_with(&runtimes, serial.clone(), points, duration_ms);
+    // 只记录 serial 与结果；具体坐标是用户的标注内容，不入日志。
+    log.record_outcome("input_inject", result.as_ref().err(), &[&serial]);
+    result
+}
+
 /// 组装诊断预览。adb 的可用性不单独作为字段——它已经体现在 device_check 事件里。
 fn diagnostics_preview_with(
     app: &AppHandle,
@@ -11765,6 +11906,7 @@ pub fn run() {
             inject_device_key,
             inject_device_tap,
             inject_device_swipe,
+            inject_device_stroke,
             current_recording,
             convert_recording_to_gif,
             start_recording,
@@ -18503,6 +18645,96 @@ mod tests {
             inject_device_swipe_with(&runtimes, "phone".into(), 0, 0, 100, 100, 10)
                 .unwrap_err()
                 .code,
+            "input_duration_invalid"
+        );
+    }
+
+    #[test]
+    fn stroke_injection_decimates_segments_and_rejects_bad_input() {
+        let adb = FakeAdb {
+            devices: vec![device("phone", DeviceState::Ready)],
+            ..FakeAdb::default()
+        };
+        let calls = Arc::clone(&adb.calls);
+        let runtimes = screenshot_runtimes(adb);
+
+        // 一条多点自由绘制（含密集抖动点）→ 抽稀后逐段 swipe，且不超上限。
+        let mut points = vec![StrokePoint { x: 0, y: 0 }, StrokePoint { x: 5, y: 5 }]; // 密集
+        for i in 0..20 {
+            points.push(StrokePoint { x: 20 * i, y: 20 * i });
+        }
+        inject_device_stroke_with(&runtimes, "phone".into(), points.clone(), 500).unwrap();
+        let calls = calls.lock().unwrap().clone();
+        let swipe_calls: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("input swipe"))
+            .collect();
+        // 密集点被合并，段数明显小于原始点数。
+        assert!(
+            swipe_calls.len() < points.len(),
+            "抽稀后段数应少于原始点数：{} < {}",
+            swipe_calls.len(),
+            points.len()
+        );
+        assert!(!swipe_calls.is_empty(), "至少应有一段 swipe");
+        assert!(
+            swipe_calls.len() <= MAX_STROKE_SEGMENTS - 1,
+            "段数应不超上限：{}",
+            swipe_calls.len()
+        );
+
+        // 超长笔画：强制段数上限，均匀抽样后仍 ≤ 上限。
+        let long: Vec<StrokePoint> = (0..500)
+            .map(|i| StrokePoint { x: i * 2, y: (i % 50) * 3 })
+            .collect();
+        let decimated = decimate_stroke(&long).unwrap();
+        assert!(
+            decimated.len() <= MAX_STROKE_SEGMENTS,
+            "抽稀后点数应不超上限：{}",
+            decimated.len()
+        );
+
+        // 空笔画 / 单点：拒绝，不进 adb。
+        assert_eq!(
+            inject_device_stroke_with(&runtimes, "phone".into(), vec![], 500)
+                .unwrap_err()
+                .code,
+            "stroke_empty"
+        );
+        assert_eq!(
+            inject_device_stroke_with(
+                &runtimes,
+                "phone".into(),
+                vec![StrokePoint { x: 100, y: 100 }],
+                500,
+            )
+            .unwrap_err()
+            .code,
+            "stroke_too_short"
+        );
+
+        // 越界坐标：fail-closed 拒绝。
+        assert_eq!(
+            inject_device_stroke_with(
+                &runtimes,
+                "phone".into(),
+                vec![StrokePoint { x: 0, y: 0 }, StrokePoint { x: 10_000, y: 10 }],
+                500,
+            )
+            .unwrap_err()
+            .code,
+            "input_coord_invalid"
+        );
+        // 非法时长。
+        assert_eq!(
+            inject_device_stroke_with(
+                &runtimes,
+                "phone".into(),
+                vec![StrokePoint { x: 0, y: 0 }, StrokePoint { x: 100, y: 100 }],
+                10,
+            )
+            .unwrap_err()
+            .code,
             "input_duration_invalid"
         );
     }
