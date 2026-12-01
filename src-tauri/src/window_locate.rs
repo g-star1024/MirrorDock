@@ -368,4 +368,25 @@ mod tests {
         let src = Rect::new(0.0, 0.0, 0.0, 0.0);
         assert_eq!(map_local_to_device(10.0, 10.0, src, 1080.0, 2400.0), (0.0, 0.0));
     }
+
+    /// 真实 macOS 枚举（CI 的 Linux 上被 `cfg` 跳过）：验证 unsafe CF 代码
+    /// 真能通过 CGWindowListCopyWindowInfo 枚举到屏幕窗口，而非只是编译通过。
+    /// 这是 overlay 定位「接近真机」的一步——不需要手机，只验证窗口元数据读取。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn real_macos_enumerates_screen_windows() {
+        let windows = list_all_windows();
+        // 本机（macOS 桌面会话）必然存在至少一个屏上窗口（自身终端/IDE 等）。
+        assert!(!windows.is_empty(), "CGWindowList 应枚举到至少一个窗口");
+        // 至少存在一个几何合理（宽高 > 0）且 owner_pid 有效的屏上窗口。
+        let sane = windows
+            .iter()
+            .filter(|w| w.bounds.width > 0.0 && w.bounds.height > 0.0 && w.owner_pid > 0)
+            .count();
+        assert!(sane > 0, "应有几何合理的窗口，实际 {sane}");
+        // 主屏边界也应返回一个非退化矩形。
+        if let Some(b) = primary_display_bounds() {
+            assert!(b.width > 0.0 && b.height > 0.0, "主屏边界应为非退化矩形");
+        }
+    }
 }

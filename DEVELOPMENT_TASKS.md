@@ -1941,9 +1941,9 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - `tauri.conf.json` 加 `app.macOSPrivateApi: true`（macOS 透明窗口必需）；`Cargo.toml` tauri 加 `macos-private-api` feature + `[target.'cfg(target_os="macos")'.dependencies]` core-graphics 0.25 / core-foundation 0.10。
 - **实现（前端）**：`src/overlay/` 模块——`drawModel.ts`（纯模型：坐标映射/笔画/几何，可单测）、`OverlayApp.tsx`（纯组件：激光点跟随、白板画笔、工具条）、`main.tsx`（Tauri 胶水：监听 `overlay-geometry`/`overlay-device-size` 事件、退出 close、点击 tap 注入）、`overlay.css`；`overlay.html` 多入口（vite rollupOptions.input）。
 - **隐私红线**：激光笔/白板仅本机演示指示，不上传；坐标注入只经既有 `inject_device_tap`（adb，固定 argv）；不写屏幕帧/输入到日志。
-- **验证**：`cargo test` **290/290**（+8 `window_locate` 单测：网格布局/边界/PID 过滤/坐标映射/退化；+`parse_wm_size`）；`cargo clippy` 干净；`pnpm vitest run` **178/178**（+`drawModel` 10、`OverlayApp` 7：激光跟随/点击映射/笔画/撤销/清空/矩形/退出）；`pnpm build` exit 0（dist 含 `overlay.html`）；Playwright 走查：演示页「演示增强」卡（激光笔/白板/全部排列按钮）+ overlay 页（白板工具条/颜色/粗细/撤销/清空/退出 + 激光提示 + 透明背景）均 **0 console 错误**、0 横向溢出。
-- **真机验收**：overlay 叠加层与 scrcpy 窗口的**几何对齐精度**、点击穿透、坐标注入、窗口移动（辅助功能权限）——沙箱无法验证原生窗口叠加/合成键击，**待用户真机**，如实标注不勾 ✅。
-- **状态**：代码落地 main 本地，**未发版**；**真机未验**。
+- **验证**：`cargo test` **291/291**（+8 `window_locate` 单测：网格布局/边界/PID 过滤/坐标映射/退化；+`parse_wm_size`；**+1 真实 macOS 枚举** `real_macos_enumerates_screen_windows`——`CGWindowListCopyWindowInfo` 真在 macOS 上枚举到屏幕窗口、几何合理、主屏边界非退化，把「编译通过」推进到「真实 macOS 枚举」；CI 的 Linux 经 `cfg(target_os="macos")` 跳过）；`cargo clippy` 干净；`pnpm vitest run` **178/178**（+`drawModel` 10、`OverlayApp` 7：激光跟随/点击映射/笔画/撤销/清空/矩形/退出）；`pnpm build` exit 0（dist 含 `overlay.html`）；Playwright 走查：演示页「演示增强」卡（激光笔/白板/全部排列按钮）+ overlay 页（白板工具条/颜色/粗细/撤销/清空/退出 + 激光提示 + 透明背景）均 **0 console 错误**、0 横向溢出。
+- **真机验收**：overlay 叠加层与 scrcpy 窗口的**几何对齐精度**、点击穿透、坐标注入、窗口移动（辅助功能权限）——沙箱无法验证原生窗口叠加/合成键击，**待用户真机**，如实标注不勾 ✅。**验收清单已备**：`docs/投屏演示增强方案.md` 第七节（A1/A2/B1~B6 逐项勾验 + 预期结果 + 备注方式）。
+- **状态**：代码落地 main 本地，**未发版**；**真机未验**（真实 macOS 枚举已验，原生窗口叠加/注入未验）。
 
 ## X10-190 激光笔（投屏演示增强 · 阶段2-⑤）（2026-12-01 夜间）
 - **范围**：镜像窗口 overlay 光标跟随指示点（演示指示，默认不注入点击；点击可转发为设备 tap）。
