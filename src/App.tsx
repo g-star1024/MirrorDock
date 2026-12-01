@@ -1957,6 +1957,30 @@ function App() {
     brightnessTimer.current = window.setTimeout(() => void commitVolume(value), 300);
   }
 
+  // X10-183：存储分析（df + du 顶层目录）改为独立异步读取。`du -sh` 递归遍历公共存储
+  // 全部文件是「首次进设备信息卡 5 秒」的主因，已从 device_info_snapshot 快照移出；
+  // 进页先渲染快数据（电量/亮度/音量/性能/总容量），环形图由这里后台拉到后填充。
+  // 数据按设备标记，换设备即失效；进入「设备信息」页自动拉取一次，可手动刷新。
+  const [storageAnalysis, setStorageAnalysis] = useState<StorageAnalysis | null>(null);
+  const [storageSerial, setStorageSerial] = useState<string | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+
+  async function loadStorageAnalysis(serial: string) {
+    setStorageBusy(true);
+    setDeviceControlError(null);
+    try {
+      const analysis = await invoke<StorageAnalysis>("storage_analysis", { serial });
+      setStorageAnalysis(analysis);
+      setStorageSerial(serial);
+    } catch (error) {
+      setStorageAnalysis(null);
+      setStorageSerial(serial);
+      setDeviceControlError(errorMessage(error, "无法读取存储分析。"));
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
   // X10-169：手机文件搜索。搜索是独立读操作，与快照互不干扰。
   const [searchResults, setSearchResults] = useState<PhoneSearchResult[] | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -4386,12 +4410,16 @@ function App() {
   // X10-136：进入设备信息视图自动读取一次电池与存储；换设备即重读。
   // X10-150：设备中心 Hero 卡需要真实电量，进入设备中心也自动读取。
   // X10-181：进入「设备信息」视图只发**一条** device_info_snapshot（一次 adb 子进程）
-  // 读齐电源/存储、亮度/音量、性能、存储分析；「首页」仍只读电池/存储（Hero 卡）。
+  // 读齐电源/存储、亮度/音量、性能；「首页」仍只读电池/存储（Hero 卡）。
+  // X10-183：存储分析（du）改为独立异步拉取，不阻塞快照渲染。
   useEffect(() => {
     if (!readySerial) return;
     if (view === "info") {
       if (infoSerial === readySerial && infoSnapshot) return;
       void loadInfoSnapshot(readySerial);
+      if (storageSerial !== readySerial || !storageAnalysis) {
+        void loadStorageAnalysis(readySerial);
+      }
     } else if (view === "home") {
       if (powerSerial === readySerial && (powerStorage || powerBusy)) return;
       void loadPowerStorage(readySerial);
@@ -4622,24 +4650,24 @@ function App() {
               <section className="card">
                 <div className="card-head">
                   <h3 className="card-title">存储分析与文件搜索</h3>
-                  <span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : "已读取") : "未连接"}</span>
+                  <span className="badge neutral">{readySerial ? (storageBusy ? "读取中…" : "已读取") : "未连接"}</span>
                 </div>
                 <div className="card-body">
                   <div className="kv-grid">
                     <div className="device-metric">
                       <span className="device-metric-label">总容量</span>
-                      <strong className="device-metric-value">{infoSnapshot?.storage?.total ?? (infoBusy ? <Skeleton width={64} height={14} /> : "未读取")}</strong>
+                      <strong className="device-metric-value">{storageAnalysis?.total ?? (storageBusy ? <Skeleton width={64} height={14} /> : "未读取")}</strong>
                     </div>
                     <div className="device-metric">
                       <span className="device-metric-label">已用</span>
-                      <strong className="device-metric-value">{infoSnapshot?.storage?.used ?? (infoBusy ? <Skeleton width={56} height={14} /> : "未读取")}</strong>
+                      <strong className="device-metric-value">{storageAnalysis?.used ?? (storageBusy ? <Skeleton width={56} height={14} /> : "未读取")}</strong>
                     </div>
                     <div className="device-metric">
                       <span className="device-metric-label">可用</span>
-                      <strong className="device-metric-value">{infoSnapshot?.storage?.free ?? (infoBusy ? <Skeleton width={60} height={14} /> : "未读取")}</strong>
+                      <strong className="device-metric-value">{storageAnalysis?.free ?? (storageBusy ? <Skeleton width={60} height={14} /> : "未读取")}</strong>
                     </div>
                   </div>
-                  {infoBusy && !infoSnapshot ? (
+                  {storageBusy && !storageAnalysis ? (
                     <div className="storage-donut-wrap" aria-hidden="true">
                       <Skeleton width={168} height={168} radius={84} className="storage-skeleton-ring" />
                       <div className="storage-legend" style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -4647,8 +4675,8 @@ function App() {
                       </div>
                     </div>
                   ) : null}
-                  {infoSnapshot?.storage?.top_dirs?.length ? (
-                    <StorageDonut analysis={infoSnapshot.storage} />
+                  {storageAnalysis?.top_dirs?.length ? (
+                    <StorageDonut analysis={storageAnalysis} />
                   ) : null}
                   <div className="phone-search-row">
                     <input
@@ -4696,10 +4724,10 @@ function App() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => readySerial && void loadInfoSnapshot(readySerial)}
-                    disabled={infoBusy || !readySerial}
+                    onClick={() => readySerial && void loadStorageAnalysis(readySerial)}
+                    disabled={storageBusy || !readySerial}
                   >
-                    刷新
+                    刷新存储分析
                   </button>
                   <span className="spacer" />
                   <span>分析公共存储顶层目录占用；搜索跳过低权限目录</span>

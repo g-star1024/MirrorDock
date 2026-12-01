@@ -1873,3 +1873,15 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：`pnpm build` exit 0；`pnpm vitest run` 161/161；mock Tauri 运行时离线走查（真实 dist，SVG data-URI 缩略图 + 恒等 convertFileSrc 让图真实渲染）：相册页 10 方图 + 3 方视频占位，实测网格 9 列 × ~152.7px（min 140px）+ gap 12px + 方形 137×137 + **0 横向溢出**；悬停实测 transform `translateY(-1px)` + accent 投影 + 边框变 accent；**0 console 错误**（截图 `walk-x182-album.png`）。
   - 走查踩坑记录：`getVersion()` 走 `invoke('plugin:app|version')`，默认 `{}` 会让 `setAppVersion({})` 且 footer 渲染 `{appVersion}` → React error #31 空树——**必须 mock 成字符串**；`__TAURI_EVENT_PLUGIN_INTERNALS__` 是**顶层全局**而非 `__TAURI_INTERNALS__` 内嵌。
 - **状态**：已发版 **v0.4.52-beta**（Release 464259388，CI run 46570408700 success，34 assets，latest.json version=0.4.52，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台 url+signature 全齐）。
+
+## X10-183 首次进入设备信息/相册卡 5s 优化：快照瘦身 + 相册并行（2026-12-01 下午）
+- **用户请求**：「首次进入设备信息跟相册要卡 5s 左右，还能优化么」。
+- **诊断（实测代码，非猜测）**：
+  - 设备信息页：`device_info_snapshot` 快照链里的 `du -sh /storage/emulated/0/*` 递归遍历公共存储全部文件（几万~几十万）——整条链最重一环，首次进页 2-5s。
+  - 相册页：`list_gallery_media` 里 2 次 MediaStore `content query`（images+video）**串行** for 循环，冷启动查询白等一倍。
+  - 结论：X10-181 合并命令解决了并发（9 子进程→1），但没消除最慢的子命令（du）——合并只是串链，链上最慢环节决定总耗时。
+- **优化 A（设备信息·存储分析异步化）**：`info_snapshot` 去掉 `du` 节（只留 battery/df/brightness/volume/top/meminfo，~1.5s）；`du` 改由独立 `storage_analysis` 命令后台异步读取；前端新增 storageAnalysis 状态 + loadStorageAnalysis，进页先渲染快数据（电量/亮度/音量/性能/总容量），环形图拉到后填充（骨架屏复用）。
+- **优化 B（相册·双库并行）**：`list_gallery_media_with` 用 `std::thread::scope` 并行跑 images/video 两个 content query（trait 是 Send+Sync，SystemAdbRuntime 无状态/FakeAdb Mutex 并发安全），等待时间对半；仍只 2 次 adb 子进程。
+- **验证**：`cargo test` 273/273（info_snapshot 3/3 更新 + media_library 1/1 并行后仍过）；clippy 干净；`pnpm build` exit 0；`pnpm vitest run` 161/161（mock 改到独立 storage_analysis）；mock Tauri 走查（真实 dist）：①进设备信息 **1.0s 快照数据全到**（电量80%/亮度50%/CPU14.5%/内存/总容量107G）+ 环形图骨架 → **4.0s 环形图 + Android/Download 图例到**；②相册页 9 列×152.7px+12px gap+10 图缩略图真实渲染，**0 console 错误**（截图 `walk-x183-info.png`/`walk-x183-album.png`）。
+- **走查踩坑（记录防重犯）**：harness 漏 mock `list_device_files`（fallback `{}` 被渲染迭代 → React error #31 空树）——vitest 显式 mock 成 `[]` 所以过了，harness 必须同步补；`fetch_gallery_preview` 也要 mock（否则缩略图全是占位符）。
+- **状态**：实现 + 验证完成，**未发版（用户已拍板发 v0.4.53）**。

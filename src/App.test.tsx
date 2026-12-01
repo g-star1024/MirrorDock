@@ -1537,6 +1537,10 @@ describe("device control (X10-168)", () => {
           storage: { total: "107G", free: "55G", used: "52G", top_dirs: [] },
         });
       }
+      // X10-183：存储分析独立异步命令（du 已从快照移出）。
+      if (cmd === "storage_analysis") {
+        return Promise.resolve({ total: "107G", free: "55G", used: "52G", top_dirs: [] });
+      }
       if (cmd === "list_device_files") return Promise.resolve([]);
       const custom = extra?.(cmd);
       return custom ?? baseInvoke(cmd);
@@ -1598,13 +1602,17 @@ describe("storage & file search (X10-169)", () => {
           power: { battery_level: 80, charging: true, temperature: 30, storage_total: "107G", storage_free: "55G" },
           display: { brightness: 128, volume: 7 },
           performance: { cpu_percent: 14.5, mem_total_mb: 3906, mem_avail_mb: 1953, temperature: 33 },
-          storage: {
-            total: "107G", free: "55G", used: "52G",
-            top_dirs: [
-              { name: "Android", bytes: 1288490188, human: "1.2G" },
-              { name: "Download", bytes: 361758720, human: "345M" },
-            ],
-          },
+          storage: { total: "107G", free: "55G", used: "52G", top_dirs: [] },
+        });
+      }
+      // X10-183：存储分析（df + du 顶层目录）独立异步命令，环形图数据源。
+      if (cmd === "storage_analysis") {
+        return Promise.resolve({
+          total: "107G", free: "55G", used: "52G",
+          top_dirs: [
+            { name: "Android", bytes: 1288490188, human: "1.2G" },
+            { name: "Download", bytes: 361758720, human: "345M" },
+          ],
         });
       }
       if (cmd === "list_device_files") return Promise.resolve([]);
@@ -1623,8 +1631,9 @@ describe("storage & file search (X10-169)", () => {
     await openInfo();
 
     expect(await screen.findByText("存储分析与文件搜索")).toBeInTheDocument();
+    // X10-183：顶层目录占用来自独立 storage_analysis（du 已移出快照）。
     await waitFor(() => {
-      const call = invokeMock.mock.calls.find(([cmd]) => cmd === "device_info_snapshot");
+      const call = invokeMock.mock.calls.find(([cmd]) => cmd === "storage_analysis");
       expect(call?.[1]).toMatchObject({ serial: "phone" });
     });
     expect(await screen.findByText("1.2G")).toBeInTheDocument();

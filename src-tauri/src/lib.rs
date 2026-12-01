@@ -1428,6 +1428,10 @@ impl AdbRuntime for SystemAdbRuntime {
     /// 子命令失败只让对应节为空，不会拖垮整页（与之前每字段单独命令、失败只丢该字段
     /// 的行为等价，只是从 9 个 adb 子进程合并成 1 个）。所有子命令都是固定字面量，
     /// 序列号已过 `validate_serial` 白名单校验，无任何用户输入拼接。
+    ///
+    /// X10-183：`du -sh /storage/emulated/0/*` 已从快照移出——它递归遍历公共存储全部
+    /// 文件（几万~几十万），是「首次进设备信息卡 5 秒」的主因。存储分析改由独立的
+    /// `storage_analysis` 命令在后台异步读取（进页先渲染快数据，环形图晚到）。
     fn info_snapshot(&self, serial: &str) -> Result<String, std::io::Error> {
         Self::capture(&[
             "-s",
@@ -1437,8 +1441,7 @@ impl AdbRuntime for SystemAdbRuntime {
              printf '\\nMDBRIGHT\\n'; settings get system screen_brightness; \
              printf '\\nMDVOL\\n'; media volume --stream 3 --get; \
              printf '\\nMDTOP\\n'; top -n 1 -b; printf '\\nMDMEM\\n'; cat /proc/meminfo; \
-             printf '\\nMDDF2\\n'; df -h /storage/emulated/0; printf '\\nMDDU\\n'; \
-             du -sh /storage/emulated/0/*; printf '\\nMDEND\\n'; true",
+             printf '\\nMDDF2\\n'; df -h /storage/emulated/0; printf '\\nMDEND\\n'; true",
         ])
     }
 
@@ -5990,17 +5993,33 @@ fn list_gallery_media_with(
         return Err(error);
     }
     let mut items = Vec::new();
-    for (collection, kind) in [("images", "image"), ("video", "video")] {
-        let raw = runtimes
-            .adb
-            .content_query_media(&serial, collection)
-            .map_err(|_| {
-                AppError::new(
-                    "gallery_media_query_failed",
-                    "无法读取手机相册媒体库。",
-                    "请确认设备已解锁并重新连接；某些机型会限制系统媒体索引访问。",
-                )
-            })?;
+    // X10-183：images 与 video 两库并行查询。MediaStore `content query` 冷启动是
+    // 「首次进相册卡 5 秒」的主因，原来 for 循环串行白等一倍。trait 是 Send + Sync，
+    // 两个线程各自只读 `&Arc<dyn AdbRuntime>`，SystemAdbRuntime 无状态、FakeAdb 用
+    // Mutex 记录调用，均并发安全。仍只发 2 次 adb 子进程（原数量），只是不再串行。
+    let results: Vec<(Result<String, std::io::Error>, &'static str)> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = [("images", "image"), ("video", "video")]
+                .iter()
+                .map(|(collection, kind)| {
+                    let adb = &runtimes.adb;
+                    let serial = &serial;
+                    scope.spawn(move || (adb.content_query_media(serial, collection), *kind))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or((Err(std::io::Error::other("media query thread panicked")), "")))
+                .collect()
+        });
+    for (raw, kind) in results {
+        let raw = raw.map_err(|_| {
+            AppError::new(
+                "gallery_media_query_failed",
+                "无法读取手机相册媒体库。",
+                "请确认设备已解锁并重新连接；某些机型会限制系统媒体索引访问。",
+            )
+        })?;
         for line in raw.lines() {
             if let Some(mut item) = parse_media_row(line) {
                 item.kind = kind.to_owned();
@@ -9901,8 +9920,7 @@ fn parse_info_snapshot(raw: &str) -> DeviceInfoSnapshot {
     let vol = section(raw, "\nMDVOL\n", "\nMDTOP\n");
     let top = section(raw, "\nMDTOP\n", "\nMDMEM\n");
     let mem = section(raw, "\nMDMEM\n", "\nMDDF2\n");
-    let df2 = section(raw, "\nMDDF2\n", "\nMDDU\n");
-    let du = section(raw, "\nMDDU\n", "\nMDEND\n");
+    let df2 = section(raw, "\nMDDF2\n", "\nMDEND\n");
     DeviceInfoSnapshot {
         power: parse_battery_storage(&format!("{battery}\n--- df ---\n{df1}")),
         display: DeviceDisplaySettings {
@@ -9912,7 +9930,9 @@ fn parse_info_snapshot(raw: &str) -> DeviceInfoSnapshot {
         performance: parse_performance(&format!(
             "--- top ---\n{top}\n--- meminfo ---\n{mem}\n--- battery ---\n{battery}"
         )),
-        storage: parse_storage_analysis(&format!("--- df ---\n{df2}\n--- du ---\n{du}")),
+        // X10-183：du 已移出快照（异步 storage_analysis），这里只从 df2 读总/已用/可用，
+        // top_dirs 为空——存储分析的顶层目录占用由前端单独拉取后填充。
+        storage: parse_storage_analysis(&format!("--- df ---\n{df2}\n--- du ---\n")),
     }
 }
 
@@ -16338,6 +16358,7 @@ mod tests {
     #[test]
     fn info_snapshot_parses_all_sections_in_one_shot() {
         // 模拟一次 `adb shell` 复合输出：`printf '\nMDxxx\n'` 产生的节标记（前后换行）。
+        // X10-183：快照已不含 `du` 节（移出为异步 storage_analysis），top_dirs 应为空。
         let raw = concat!(
             "\nMDBAT\nlevel: 90\ntemperature: 330\nplugged: 1\n",
             "\nMDDF1\nFilesystem Size Used Avail Use% Mounted on\n",
@@ -16348,8 +16369,6 @@ mod tests {
             "\nMDMEM\nMemTotal: 4000000 kB\nMemAvailable: 2000000 kB\n",
             "\nMDDF2\nFilesystem Size Used Avail Use% Mounted on\n",
             "/dev/block/dm-0 107G 52G 55G 49% /storage/emulated/0\n",
-            "\nMDDU\n1.2G\t/storage/emulated/0/Android\n",
-            "345M\t/storage/emulated/0/Download\n",
             "\nMDEND\n",
         );
         let snap = parse_info_snapshot(raw);
@@ -16367,10 +16386,9 @@ mod tests {
         assert_eq!(snap.performance.mem_total_mb, Some(3906));
         assert_eq!(snap.performance.mem_avail_mb, Some(1953));
         assert_eq!(snap.performance.temperature, Some(33.0));
-        // 存储分析
+        // 存储分析：df 仍在（总/已用/可用），du 已移出 → top_dirs 空
         assert_eq!(snap.storage.total.as_deref(), Some("107G"));
-        assert_eq!(snap.storage.top_dirs.len(), 2);
-        assert_eq!(snap.storage.top_dirs[0].name, "Android");
+        assert!(snap.storage.top_dirs.is_empty(), "du 已移出快照，top_dirs 应为空");
     }
 
     #[test]
@@ -16385,7 +16403,6 @@ mod tests {
             "\nMDTOP\n",
             "\nMDMEM\n",
             "\nMDDF2\n",
-            "\nMDDU\n",
             "\nMDEND\n",
         );
         let snap = parse_info_snapshot(raw);
@@ -16408,7 +16425,6 @@ mod tests {
             "\nMDTOP\n",
             "\nMDMEM\n",
             "\nMDDF2\n",
-            "\nMDDU\n",
             "\nMDEND\n",
         ).to_owned());
         let calls = Arc::clone(&adb.calls);
