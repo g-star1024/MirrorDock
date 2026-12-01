@@ -1893,4 +1893,20 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **② 存储饼图**：`StorageDonut` 与 `storageDonutSegments` 的 SIZE 168→232、STROKE 22→24（**两处必须同步**，弧长计算依赖同组数值）；`.storage-legend` 加 `max-height:232px` + `overflow-y:auto` + gap 3px + 行距 2px（列表与饼图等高、内部滚动，不再占满整卡）；骨架屏 168→232 同步；中心字 16→20px。
 - **② 投屏演示边界（如实回答，未改代码）**：已实现=真实 scrcpy 镜像会话 + 就绪检查 + 开始/结束演示 + 桌面模式开关；**未实现=激光笔 / 白板标注 / 演示文稿管理 / 多屏排版 / 麦克风采集**（帮助中心 kb-demo 已写明，不提供假按钮）。
 - **验证**：`pnpm vitest run` 161/161；`pnpm build` exit 0；mock Tauri 走查（真实 dist）：①相册 0 字节文件显示「无法预览/空或已损坏」占位、无蓝色 broken 图标、长文件名单行省略无重叠（截图 `walk-album-fixed.png`）；②存储页饼图放大为视觉主角、列表限高滚动 8 行且与饼图等高、总容量/已用/可用正常（截图 `walk-storage-big.png`）；**0 console 错误**。
-- **状态**：代码已落地 main 本地，**未打 tag、未推远端、未发版**（待用户拍板是否发 v0.4.54）。
+- **状态**：已随 **v0.4.54-beta** 提交发版（含 X10-185 相册切换 + 卡顿打点），待 CI 核验。
+
+## X10-185 相册宫格/列表切换 + 进入卡顿打点（2026-12-01 下午，用户复检）
+- **用户请求**：①「相册的宫格/列表改为切换模式，不要上边宫格下边列表，有点功能重复」；②「进入设备信息+相册还是卡顿 5s，你日志有没有打点，能不能监测到进入卡顿？继续优化」。
+- **卡顿诊断（真机 adb 实测计时，非猜测）**：用户手机 M2104K10AC 在线直接计时——
+  | 环节 | 耗时 | 判定 |
+  |---|---|---|
+  | `info_snapshot` 快照 | **0.77s** | 快 |
+  | `storage_analysis`（du -sh） | **3.7s** | **设备信息页真瓶颈**（进页并行发起，总耗时 = max(0.77, 3.7) = 3.7s） |
+  | `list_gallery_media` images query | **1.83s** | **相册页瓶颈**（MediaStore 冷启动） |
+  | video query | 1.34s | 已并行（X10-183），不叠加 |
+  - 前端 info/album 页**已 session 缓存**（infoSerial+infoSnapshot / storageSerial+storageAnalysis / galleryItems 非 null 不重查）→ **二次进入秒开**；首次进入的 3.7s（du）+ 1.83s（images）是设备端真实耗时。
+- **① 相册视图切换**：新增 `galleryView: "grid" | "list"`（默认宫格），gallery-tools 加「宫格/列表」chip；渲染二选一（grid→宫格卡，list→表格），**去掉上下并列的功能重复**。
+- **② 进入卡顿打点**：`infoPerf`（snapMs/storageMs）+ `galleryPerf`（listMs/firstThumbMs）状态；`loadInfoSnapshot`/`loadStorageAnalysis`/`refreshGallery`/`runGalleryPreview` 用 `performance.now()` 记录各环节，`console.info('[perf] ...')`；页头 badge 显示耗时（设备控制卡「已读取 X.Xs」、存储卡「已读取 X.Xs」、相册 hint「媒体库 X.Xs · 首图 X.Xs」）——**卡顿可直观测**。
+- **③ 缩略图并发池**：`GALLERY_PREVIEW_CONCURRENCY` 4 → 6（首屏缩略图更快，adb pull 不饱和）。
+- **验证**：`pnpm vitest run` 161/161；`pnpm build` exit 0；mock Tauri 走查：相册宫格视图（无重复列表 + 宫格/列表切换 + hint「媒体库 0.0s·首图 0.0s」+ 0字节「无法预览」占位）、列表视图（表格 + 列表高亮 + 长文件名无溢出）、设备信息页（设备控制卡「已读取 0.0s」+ 存储卡「读取中…」）、console `[perf] list_gallery_media 0ms (32 条)`；**0 console 错误**（截图 `walk-album-grid.png`/`walk-album-list.png`/`walk-info-perf.png`）。
+- **状态**：已随 **v0.4.54-beta** 提交发版（版本三件套 0.4.54 + 发版文档 + 台账 + README/官网同步），待 CI 核验。

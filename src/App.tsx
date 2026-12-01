@@ -1268,12 +1268,20 @@ function App() {
   // X10-166 相册懒加载：首屏只渲染 120 条，避免 2000 条全量渲染卡顿；点「加载更多」再 +120。
   const [galleryLimit, setGalleryLimit] = useState(120);
   const GALLERY_PAGE = 120;
+  // X10-185 相册视图切换：宫格 / 列表 二选一（原来上下并列功能重复）。默认宫格。
+  const [galleryView, setGalleryView] = useState<"grid" | "list">("grid");
+  // X10-185 进入卡顿打点：记录媒体库列表与首屏缩略图耗时，页头 badge 展示可监测。
+  const [galleryPerf, setGalleryPerf] = useState<{ listMs: number | null; firstThumbMs: number | null }>({ listMs: null, firstThumbMs: null });
+  // X10-185 设备信息页打点：快照与存储分析耗时（秒），页头展示。
+  const [infoPerf, setInfoPerf] = useState<{ snapMs: number | null; storageMs: number | null }>({ snapMs: null, storageMs: null });
   // X10-178 缩略图并发池：同时最多 4 个 fetch_gallery_preview，其余 FIFO 排队。
   // 打开相册时 IntersectionObserver 会一次性触发首屏几十个缩略图加载，若不限并发，
   // 几十个 adb pull 同时进行会卡顿 UI；限 4 个在飞，其余按序执行，不阻塞交互。
-  const GALLERY_PREVIEW_CONCURRENCY = 4;
+  const GALLERY_PREVIEW_CONCURRENCY = 6;
   const galleryPreviewQueueRef = useRef<string[]>([]);
   const galleryPreviewInflightRef = useRef(0);
+  // X10-185 首屏缩略图打点：refreshGallery 设起点，首个缩略图完成记录耗时。
+  const galleryPerfT0Ref = useRef(0);
   // X10-130 按键映射：方案与绑定只保存在本机 localStorage。
   const [keymaps, setKeymaps] = useState<{ profiles: KeymapProfile[]; activeId: string | null }>(() => readKeymaps());
   const [capturingKey, setCapturingKey] = useState(false);
@@ -1914,10 +1922,14 @@ function App() {
   async function loadInfoSnapshot(serial: string) {
     setInfoBusy(true);
     setDeviceControlError(null);
+    const t0 = performance.now();
     try {
       const snap = await invoke<DeviceInfoSnapshot>("device_info_snapshot", { serial });
       setInfoSnapshot(snap);
       setInfoSerial(serial);
+      const ms = Math.round(performance.now() - t0);
+      setInfoPerf((prev) => ({ ...prev, snapMs: ms }));
+      console.info(`[perf] device_info_snapshot ${ms}ms`);
     } catch (error) {
       setInfoSnapshot(null);
       setInfoSerial(serial);
@@ -1977,10 +1989,14 @@ function App() {
   async function loadStorageAnalysis(serial: string) {
     setStorageBusy(true);
     setDeviceControlError(null);
+    const t0 = performance.now();
     try {
       const analysis = await invoke<StorageAnalysis>("storage_analysis", { serial });
       setStorageAnalysis(analysis);
       setStorageSerial(serial);
+      const ms = Math.round(performance.now() - t0);
+      setInfoPerf((prev) => ({ ...prev, storageMs: ms }));
+      console.info(`[perf] storage_analysis ${ms}ms`);
     } catch (error) {
       setStorageAnalysis(null);
       setStorageSerial(serial);
@@ -3046,9 +3062,14 @@ function App() {
     galleryPreviewQueueRef.current = [];
     galleryPreviewInflightRef.current = 0;
     setGalleryLightbox(null);
+    const t0 = performance.now();
+    galleryPerfT0Ref.current = t0;
     try {
       const items = await invoke<GalleryMedia[]>("list_gallery_media", { serial: transferDeviceSerial });
       setGalleryItems(items);
+      const ms = Math.round(performance.now() - t0);
+      setGalleryPerf((prev) => ({ ...prev, listMs: ms, firstThumbMs: null }));
+      console.info(`[perf] list_gallery_media ${ms}ms (${items.length} 条)`);
     } catch (error) {
       // 读取失败置空并如实报错，不伪装成「相册是空的」。
       setGalleryItems(null);
@@ -3151,6 +3172,12 @@ function App() {
         kind: item.kind,
       });
       setGalleryPreviewPaths((previous) => ({ ...previous, [path]: preview.path }));
+      // X10-185：首个缩略图完成即记耗时（仅一次），页头 badge 展示媒体库+缩略图两段。
+      setGalleryPerf((prev) =>
+        prev.firstThumbMs == null
+          ? { ...prev, firstThumbMs: Math.round(performance.now() - galleryPerfT0Ref.current) }
+          : prev
+      );
     } catch {
       setGalleryPreviewFailed((previous) => ({ ...previous, [path]: true }));
     } finally {
@@ -4610,7 +4637,7 @@ function App() {
               <section className="card">
                 <div className="card-head">
                   <h3 className="card-title">设备控制与性能</h3>
-                  <span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : "已读取") : "未连接"}</span>
+                  <span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : infoPerf.snapMs != null ? `已读取 ${(infoPerf.snapMs / 1000).toFixed(1)}s` : "已读取") : "未连接"}</span>
                   <span className="spacer" />
                 </div>
                 <div className="card-body">
@@ -4671,7 +4698,7 @@ function App() {
               <section className="card">
                 <div className="card-head">
                   <h3 className="card-title">存储分析与文件搜索</h3>
-                  <span className="badge neutral">{readySerial ? (storageBusy ? "读取中…" : "已读取") : "未连接"}</span>
+                  <span className="badge neutral">{readySerial ? (storageBusy ? "读取中…" : infoPerf.storageMs != null ? `已读取 ${(infoPerf.storageMs / 1000).toFixed(1)}s` : "已读取") : "未连接"}</span>
                 </div>
                 <div className="card-body">
                   <div className="kv-grid">
@@ -5610,6 +5637,19 @@ function App() {
                         </button>
                       ))}
                     </div>
+                    {/* X10-185 视图切换：宫格 / 列表二选一，去掉上下并列的功能重复 */}
+                    <div className="assistant-chip-row" role="group" aria-label="视图模式">
+                      {([["grid", "宫格"], ["list", "列表"]] as const).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`assistant-chip${galleryView === mode ? " active" : ""}`}
+                          onClick={() => setGalleryView(mode)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                     <input
                       className="input gallery-search"
                       aria-label="搜索相册文件"
@@ -5619,9 +5659,9 @@ function App() {
                     />
                   </div>
                 </div>
-                {galleryItems !== null && visibleGalleryItems.length > 0 && (
+                {galleryItems !== null && visibleGalleryItems.length > 0 && galleryView === "grid" && (
                   <div className="card-body tight">
-                    <p className="hint gallery-preview-hint">点击缩略图查看大图或用系统播放器打开视频；缩略图只在本机缓存。</p>
+                    <p className="hint gallery-preview-hint">点击缩略图查看大图或用系统播放器打开视频；缩略图只在本机缓存。{galleryPerf.listMs != null ? `媒体库 ${(galleryPerf.listMs / 1000).toFixed(1)}s${galleryPerf.firstThumbMs != null ? ` · 首图 ${(galleryPerf.firstThumbMs / 1000).toFixed(1)}s` : ""}` : ""}</p>
                     <div className="gallery-preview-grid" aria-label="媒体缩略图">
                       {galleryVisible.map((item) => (
                         <button
@@ -5660,7 +5700,8 @@ function App() {
                       ? "尚未读取相册媒体库；连接设备后会自动读取，也可以点「刷新媒体库」。"
                       : "没有符合当前筛选的照片或视频。"}</p>
                   </div>
-                ) : (
+                ) : null}
+                {galleryItems !== null && visibleGalleryItems.length > 0 && galleryView === "list" && (
                   <div className="table-wrap" role="region" aria-label="相册媒体库" tabIndex={0}>
                     <table className="table">
                       <thead>
