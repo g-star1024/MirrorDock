@@ -1884,4 +1884,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **优化 B（相册·双库并行）**：`list_gallery_media_with` 用 `std::thread::scope` 并行跑 images/video 两个 content query（trait 是 Send+Sync，SystemAdbRuntime 无状态/FakeAdb Mutex 并发安全），等待时间对半；仍只 2 次 adb 子进程。
 - **验证**：`cargo test` 273/273（info_snapshot 3/3 更新 + media_library 1/1 并行后仍过）；clippy 干净；`pnpm build` exit 0；`pnpm vitest run` 161/161（mock 改到独立 storage_analysis）；mock Tauri 走查（真实 dist）：①进设备信息 **1.0s 快照数据全到**（电量80%/亮度50%/CPU14.5%/内存/总容量107G）+ 环形图骨架 → **4.0s 环形图 + Android/Download 图例到**；②相册页 9 列×152.7px+12px gap+10 图缩略图真实渲染，**0 console 错误**（截图 `walk-x183-info.png`/`walk-x183-album.png`）。
 - **走查踩坑（记录防重犯）**：harness 漏 mock `list_device_files`（fallback `{}` 被渲染迭代 → React error #31 空树）——vitest 显式 mock 成 `[]` 所以过了，harness 必须同步补；`fetch_gallery_preview` 也要 mock（否则缩略图全是占位符）。
-- **状态**：实现 + 验证完成，**未发版（用户已拍板发 v0.4.53）**。
+- **状态**：已随 **v0.4.53-beta** 提交发版，待 CI 核验。
