@@ -1845,7 +1845,7 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - `Skeleton` shimmer 接入性能/存储指标加载态（11 个骨架）。
   - 健壮性兜底：`.toFixed` 守卫放宽（`!== null`→`!= null`），避免后端返回 null 时渲染崩溃。
 - **验证**：build exit 0；vitest 161/161 全绿；mock Tauri 运行时离线走查 5 次 0 console 错误（环形图 8 段+图例+中心 71.6GB；宫格 11 瓦片+持久化；骨架屏 11 个 shimmer）。
-- **状态**：已随 **v0.4.52-beta** 提交发版（X10-180/181/182 三批同发），待 CI 核验。
+- **状态**：已发版 **v0.4.52-beta**（Release 464259388，CI run 46570408700 success，34 assets，latest.json version=0.4.52，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台 url+signature 全齐）。
 
 ## X10-181 设备信息整页快照单命令合并 + 亮度/音量自定义滑条（2026-11-30 晚）
 - **用户请求**：① 「设备信息页并发 4 个命令会不会卡，能优化吗」；② 「亮度+音量调节按钮，进度条太原始了，优化下」。
@@ -1857,7 +1857,7 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **优化（前端）**：`infoSnapshot` 单状态 + `loadInfoSnapshot` 替换原 4 组状态/加载器；`useEffect` 按视图路由（info→快照，home→电源/Hero）；刷新按钮统一为「刷新」；「只读设备摘要」/「设备控制与性能」/「存储分析与文件搜索」三卡均读自快照；移除死状态 `powerError`。
 - **UI 升级（滑条）**：新增 `DeviceSlider` 组件——保留原生 range 的键盘/无障碍行为，替换浏览器默认「原始」样式为自定义视觉：圆角胶囊轨道 + `--p` 变量驱动的 accent 填充段 + 白底描边圆形滑块（悬停/按下缩放 + 聚焦环）+ 亮度（太阳）/音量（喇叭）图标 + 右侧百分比。
 - **验证**：`cargo test` 273/273（新增 `info_snapshot_parses_all_sections_in_one_shot`、`info_snapshot_degrades_to_defaults_when_sections_missing`、`device_info_snapshot_issues_one_adb_call`）；`cargo clippy` 干净；`pnpm build` exit 0；`pnpm vitest run` 161/161（测试 mock 改到 `device_info_snapshot`）；mock Tauri 运行时离线走查（真实 dist）：设备信息页三卡 + 环形图 + 自定义滑条 0 console 错误，滑条拖到 80% 填充段/百分比/滑块同步更新（截图 `walk-x181-info.png`/`walk-x181-slider80.png`）。
-- **状态**：已随 **v0.4.52-beta** 提交发版（X10-180/181/182 三批同发），待 CI 核验。
+- **状态**：已发版 **v0.4.52-beta**（Release 464259388，CI run 46570408700 success，34 assets，latest.json version=0.4.52，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台 url+signature 全齐）。
 
 ## X10-182 相册网格对齐预览 140px + 交互细节打磨（D+F，2026-11-30 夜）
 - **用户请求**：① 相册网格对齐预览 140px；② 交互细节打磨（「设计太敷衍」整体诉求的收尾批）。
@@ -1872,4 +1872,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
   - `.assistant-chip` / `.chip`：`:focus-visible` 聚焦环 + 过渡补全（含背景）。
 - **验证**：`pnpm build` exit 0；`pnpm vitest run` 161/161；mock Tauri 运行时离线走查（真实 dist，SVG data-URI 缩略图 + 恒等 convertFileSrc 让图真实渲染）：相册页 10 方图 + 3 方视频占位，实测网格 9 列 × ~152.7px（min 140px）+ gap 12px + 方形 137×137 + **0 横向溢出**；悬停实测 transform `translateY(-1px)` + accent 投影 + 边框变 accent；**0 console 错误**（截图 `walk-x182-album.png`）。
   - 走查踩坑记录：`getVersion()` 走 `invoke('plugin:app|version')`，默认 `{}` 会让 `setAppVersion({})` 且 footer 渲染 `{appVersion}` → React error #31 空树——**必须 mock 成字符串**；`__TAURI_EVENT_PLUGIN_INTERNALS__` 是**顶层全局**而非 `__TAURI_INTERNALS__` 内嵌。
-- **状态**：已随 **v0.4.52-beta** 提交发版（X10-180/181/182 三批同发），待 CI 核验。
+- **状态**：已发版 **v0.4.52-beta**（Release 464259388，CI run 46570408700 success，34 assets，latest.json version=0.4.52，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台 url+signature 全齐）。
