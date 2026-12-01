@@ -1885,3 +1885,12 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：`cargo test` 273/273（info_snapshot 3/3 更新 + media_library 1/1 并行后仍过）；clippy 干净；`pnpm build` exit 0；`pnpm vitest run` 161/161（mock 改到独立 storage_analysis）；mock Tauri 走查（真实 dist）：①进设备信息 **1.0s 快照数据全到**（电量80%/亮度50%/CPU14.5%/内存/总容量107G）+ 环形图骨架 → **4.0s 环形图 + Android/Download 图例到**；②相册页 9 列×152.7px+12px gap+10 图缩略图真实渲染，**0 console 错误**（截图 `walk-x183-info.png`/`walk-x183-album.png`）。
 - **走查踩坑（记录防重犯）**：harness 漏 mock `list_device_files`（fallback `{}` 被渲染迭代 → React error #31 空树）——vitest 显式 mock 成 `[]` 所以过了，harness 必须同步补；`fetch_gallery_preview` 也要 mock（否则缩略图全是占位符）。
 - **状态**：✅ 已随 **v0.4.53-beta** 发版（Release `464372208`，34 assets 全齐，latest.json=0.4.53，四平台 url+signature 齐全，四平台 version-check 全 OK）。CI run `46589975192` success。
+
+## X10-184 相册 0 字节图占位 + 存储饼图放大（2026-12-01 下午，用户 2 图复检）
+- **用户反馈**：①「相册为什么还是不显示 png 图片，还有图片标题覆盖在一起」；②「放大饼图，缩小右侧列表占用的空间；投屏演示的功能是不是不完善？还有待规划开发的功能么？」
+- **① 相册诊断（真机实测，非猜测）**：用户真机 M2104K10AC（无线调试在线，直接 adb 取证）——`ls -la /storage/emulated/0/*.png` 发现 **vd7.png / x7.png / win-d7.png 均 0 字节**（2026-11-27 15:46 创建，投屏演示测试产物）；`od -N8` 确认 x0.png/cap.png 是有效 PNG（89 50 4E 47...），vd7/x7/win-d7 无输出。MediaStore `content query` 确认 4 个文件都在 images 集合且 `_size=NULL`（含有效 x0.png——**不能按 _size 过滤，会误杀有效文件**）。**根因：0 字节空文件无法解码 → 浏览器默认蓝色 broken 图标**；x0.png 有效但近纯黑（15.5K/1080x2400，投屏测试图），正常渲染。标题：mock 复现长文件名**单行省略无重叠**（当前版本无覆盖 bug）。
+- **① 修复**：`gallery-thumb img` 加 `onError → markGalleryPreviewFailed`（删预览路径 + 标 failed），占位改两行小字「无法预览 / 空或已损坏」（替代 broken 图标）；灯箱 img `onError` 换 `GALLERY_PLACEHOLDER_SVG` 提示图；`.gallery-thumb-photo` 加 column 布局。
+- **② 存储饼图**：`StorageDonut` 与 `storageDonutSegments` 的 SIZE 168→232、STROKE 22→24（**两处必须同步**，弧长计算依赖同组数值）；`.storage-legend` 加 `max-height:232px` + `overflow-y:auto` + gap 3px + 行距 2px（列表与饼图等高、内部滚动，不再占满整卡）；骨架屏 168→232 同步；中心字 16→20px。
+- **② 投屏演示边界（如实回答，未改代码）**：已实现=真实 scrcpy 镜像会话 + 就绪检查 + 开始/结束演示 + 桌面模式开关；**未实现=激光笔 / 白板标注 / 演示文稿管理 / 多屏排版 / 麦克风采集**（帮助中心 kb-demo 已写明，不提供假按钮）。
+- **验证**：`pnpm vitest run` 161/161；`pnpm build` exit 0；mock Tauri 走查（真实 dist）：①相册 0 字节文件显示「无法预览/空或已损坏」占位、无蓝色 broken 图标、长文件名单行省略无重叠（截图 `walk-album-fixed.png`）；②存储页饼图放大为视觉主角、列表限高滚动 8 行且与饼图等高、总容量/已用/可用正常（截图 `walk-storage-big.png`）；**0 console 错误**。
+- **状态**：代码已落地 main 本地，**未打 tag、未推远端、未发版**（待用户拍板是否发 v0.4.54）。

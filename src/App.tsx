@@ -415,6 +415,13 @@ type GalleryFilter = "all" | "image" | "video";
 // X10-162 预览回执：本机应用缓存路径，只供 asset:// 显示，不作为用户取回文件。
 type GalleryPreview = { path: string; kind: string };
 
+// X10-184 灯箱兜底：图片解码失败（0 字节 / 损坏文件）时替换成提示图，不显示 broken 图标。
+const GALLERY_PLACEHOLDER_SVG =
+  "data:image/svg+xml;charset=utf-8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#eef2f7"/><text x="320" y="236" text-anchor="middle" font-size="18" fill="#8a94a6">无法预览</text><text x="320" y="266" text-anchor="middle" font-size="14" fill="#a6afbd">文件可能为空或已损坏</text></svg>'
+  );
+
 const defaultOptions: SessionOptions = { quality: "balanced", fullscreen: false, always_on_top: false, rotation: 0, keep_awake: true, record: false, clipboard_autosync: true, audio: true, shortcut_mod: null, show_touches: false, keyboard_uhid: true, read_only: false, max_fps: null, desktop_mode: false, desktop_app: null, camera_source: false };
 export function readOptions(): SessionOptions {
   try {
@@ -701,8 +708,9 @@ export const STORAGE_DONUT_PALETTE = [
 export function storageDonutSegments(dirs: StorageTopDir[]) {
   const sum = dirs.reduce((acc, dir) => acc + dir.bytes, 0);
   if (sum <= 0) return { sum: 0, segments: [] as { dir: StorageTopDir; frac: number; len: number; offset: number; color: string }[] };
-  const SIZE = 168;
-  const STROKE = 22;
+  // X10-184：饼图放大（168 → 232）作为视觉主角，右侧列表限高滚动。
+  const SIZE = 232;
+  const STROKE = 24;
   const R = (SIZE - STROKE) / 2;
   const C = 2 * Math.PI * R;
   let offset = 0;
@@ -720,8 +728,9 @@ function StorageDonut({ analysis }: { analysis: StorageAnalysis }) {
   const dirs = analysis.top_dirs ?? [];
   const { sum, segments } = storageDonutSegments(dirs);
   if (!sum || !segments.length) return null;
-  const SIZE = 168;
-  const STROKE = 22;
+  // X10-184：与 storageDonutSegments 的 SIZE/STROKE 保持一致（弧长计算依赖同组数值）。
+  const SIZE = 232;
+  const STROKE = 24;
   const R = (SIZE - STROKE) / 2;
   const C = 2 * Math.PI * R;
   const center = SIZE / 2;
@@ -3155,6 +3164,18 @@ function App() {
     }
   }
 
+  // X10-184：图片解码失败（0 字节 / 损坏文件）时移出预览路径并标记失败，
+  // 避免浏览器默认的 broken 图标（用户真机 x7/vd7/win-d7 为 0 字节空文件）。
+  // 点卡片仍会重新取回；占位显示「无法预览」而不是假象的「加载中」。
+  function markGalleryPreviewFailed(path: string) {
+    setGalleryPreviewPaths((previous) => {
+      const next = { ...previous };
+      delete next[path];
+      return next;
+    });
+    setGalleryPreviewFailed((previous) => ({ ...previous, [path]: true }));
+  }
+
   // X10-162：图片在应用内灯箱查看；视频先取回到本机再用系统播放器打开。
   async function openGalleryMedia(item: GalleryMedia) {
     if (!transferDeviceSerial) return;
@@ -4669,7 +4690,7 @@ function App() {
                   </div>
                   {storageBusy && !storageAnalysis ? (
                     <div className="storage-donut-wrap" aria-hidden="true">
-                      <Skeleton width={168} height={168} radius={84} className="storage-skeleton-ring" />
+                      <Skeleton width={232} height={232} radius={116} className="storage-skeleton-ring" />
                       <div className="storage-legend" style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
                         {[0, 1, 2, 3].map((i) => <Skeleton key={i} width={`${88 - i * 8}%`} height={12} />)}
                       </div>
@@ -5613,8 +5634,17 @@ function App() {
                         >
                           {item.kind === "image" ? (
                             galleryPreviewPaths[item.path]
-                              ? <img src={convertFileSrc(galleryPreviewPaths[item.path])} alt={item.name} />
-                              : <span className="gallery-thumb-photo" aria-hidden="true">{galleryPreviewLoading[item.path] ? "…" : galleryPreviewFailed[item.path] ? "?" : "▣"}</span>
+                              ? <img
+                                  src={convertFileSrc(galleryPreviewPaths[item.path])}
+                                  alt={item.name}
+                                  onError={() => markGalleryPreviewFailed(item.path)}
+                                />
+                              : <span className="gallery-thumb-photo" aria-hidden="true">
+                                  {galleryPreviewLoading[item.path] ? "…"
+                                    : galleryPreviewFailed[item.path]
+                                      ? <><b>无法预览</b><small>空或已损坏</small></>
+                                      : "▣"}
+                                </span>
                           ) : (
                             <span className="gallery-thumb-video" aria-hidden="true">▶<small>视频</small></span>
                           )}
@@ -7777,7 +7807,11 @@ function App() {
                 <span className="spacer" />
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGalleryLightbox(null)}>关闭</button>
               </div>
-              <img src={galleryLightbox.src} alt={galleryLightbox.name} />
+              <img
+                src={galleryLightbox.src}
+                alt={galleryLightbox.name}
+                onError={(event) => { (event.currentTarget as HTMLImageElement).src = GALLERY_PLACEHOLDER_SVG; }}
+              />
             </div>
           </div>
         )}

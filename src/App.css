@@ -1842,6 +1842,10 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
   display: flex; align-items: center; justify-content: center; aspect-ratio: 1;
   border-radius: var(--radius-sm); background: var(--surface-3); color: var(--muted); font-size: 28px;
 }
+/* X10-184：解码失败占位——两行小字说明，替代浏览器默认 broken 图标 */
+.gallery-thumb-photo { flex-direction: column; gap: 2px; }
+.gallery-thumb-photo b { font-size: 12px; font-weight: 600; color: var(--muted); }
+.gallery-thumb-photo small { font-size: 10px; color: var(--muted); }
 .gallery-thumb-video { flex-direction: column; gap: 2px; font-size: 20px; }
 .gallery-thumb-video small { font-size: 11px; }
 .gallery-thumb-name { display: block; font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2023,15 +2027,19 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
   --donut-5: #8a6fe0; --donut-6: #3aa6b5; --donut-7: #c25b88; --donut-8: #6b7686;
 }
 .storage-donut-wrap {
-  display: flex; align-items: center; gap: 20px; margin: 14px 0 6px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 24px; margin: 14px 0 6px; flex-wrap: wrap;
 }
 .storage-donut { flex: none; }
-.storage-donut-center { fill: var(--text); font-size: 16px; font-weight: 700; }
-.storage-donut-center-label { fill: var(--muted); font-size: 11px; }
-.storage-legend { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.storage-donut-center { fill: var(--text); font-size: 20px; font-weight: 700; }
+.storage-donut-center-label { fill: var(--muted); font-size: 12px; }
+/* X10-184：列表与饼图等高（232px）对齐 + 内部滚动，不再无限拉长占满整卡 */
+.storage-legend {
+  flex: 1 1 220px; min-width: 0; max-height: 232px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 3px; padding-right: 4px;
+}
 .storage-legend-row {
   display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto;
-  align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px;
+  align-items: center; gap: 8px; padding: 2px 0; font-size: 12px;
 }
 .storage-legend-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .storage-legend-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
