@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { AppSelect } from "./AppSelect";
 import {
   ASSISTANT_GROUPS,
@@ -478,6 +478,14 @@ export type StorageAnalysis = {
   used: string | null;
   top_dirs: StorageTopDir[];
 };
+// X10-181：设备信息整页快照——一次后端命令读齐电源/存储、亮度/音量、性能、存储分析。
+// 各节字段可缺失，读不到如实 null / 空，不猜默认值。
+export type DeviceInfoSnapshot = {
+  power: DevicePowerStorage;
+  display: DeviceDisplaySettings;
+  performance: DevicePerformance;
+  storage: StorageAnalysis;
+};
 export type PhoneSearchResult = { path: string; name: string; bytes: number };
 export type DesktopPref = { desktop_mode: boolean; desktop_app: string | null };
 
@@ -679,6 +687,170 @@ export function dirFillPercent(analysis: StorageAnalysis, bytes: number) {
   if (sum <= 0) return 0;
   const percent = (bytes / sum) * 100;
   return Math.min(100, Math.max(2, percent));
+}
+
+// X10-180 存储分析环形图：把「顶层目录占用」渲染成 SVG 圆环（donut）。
+// 纯展示组件：输入 top_dirs（含 bytes），输出分段圆环 + 图例 + 中心摘要。
+// 分段以「所有已列目录字节和」为基准（与 dirFillPercent 口径一致），
+// 避免与 df 的 used 口径不一致造成圆环缺口或超圈。
+export const STORAGE_DONUT_PALETTE = [
+  "var(--donut-1)", "var(--donut-2)", "var(--donut-3)", "var(--donut-4)",
+  "var(--donut-5)", "var(--donut-6)", "var(--donut-7)", "var(--donut-8)",
+];
+
+export function storageDonutSegments(dirs: StorageTopDir[]) {
+  const sum = dirs.reduce((acc, dir) => acc + dir.bytes, 0);
+  if (sum <= 0) return { sum: 0, segments: [] as { dir: StorageTopDir; frac: number; len: number; offset: number; color: string }[] };
+  const SIZE = 168;
+  const STROKE = 22;
+  const R = (SIZE - STROKE) / 2;
+  const C = 2 * Math.PI * R;
+  let offset = 0;
+  const segments = dirs.map((dir, i) => {
+    const frac = dir.bytes / sum;
+    const len = frac * C;
+    const seg = { dir, frac, len, offset, color: STORAGE_DONUT_PALETTE[i % STORAGE_DONUT_PALETTE.length] };
+    offset += len;
+    return seg;
+  });
+  return { sum, segments };
+}
+
+function StorageDonut({ analysis }: { analysis: StorageAnalysis }) {
+  const dirs = analysis.top_dirs ?? [];
+  const { sum, segments } = storageDonutSegments(dirs);
+  if (!sum || !segments.length) return null;
+  const SIZE = 168;
+  const STROKE = 22;
+  const R = (SIZE - STROKE) / 2;
+  const C = 2 * Math.PI * R;
+  const center = SIZE / 2;
+  return (
+    <div className="storage-donut-wrap">
+      <svg
+        className="storage-donut"
+        width={SIZE}
+        height={SIZE}
+        viewBox={`0 0 ${SIZE} ${SIZE}`}
+        role="img"
+        aria-label="存储目录占用环形图"
+      >
+        {/* 底环 */}
+        <circle cx={center} cy={center} r={R} fill="none" stroke="var(--surface-2)" strokeWidth={STROKE} />
+        {segments.map((seg) => (
+          <circle
+            key={seg.dir.name}
+            cx={center}
+            cy={center}
+            r={R}
+            fill="none"
+            stroke={seg.color}
+            strokeWidth={STROKE}
+            strokeDasharray={`${seg.len} ${C - seg.len}`}
+            strokeDashoffset={-seg.offset}
+            transform={`rotate(-90 ${center} ${center})`}
+          >
+            <title>{`${seg.dir.name}：${seg.dir.human}（${Math.round(seg.frac * 100)}%）`}</title>
+          </circle>
+        ))}
+        <text className="storage-donut-center" x={center} y={center - 2} textAnchor="middle">
+          {analysis.used ?? ""}
+        </text>
+        <text className="storage-donut-center-label" x={center} y={center + 18} textAnchor="middle">
+          已用
+        </text>
+      </svg>
+      <div className="storage-legend">
+        {segments.map((seg) => (
+          <div className="storage-legend-row" key={seg.dir.name}>
+            <span className="storage-legend-dot" style={{ background: seg.color }} aria-hidden="true" />
+            <span className="storage-legend-name" title={seg.dir.name}>{seg.dir.name}</span>
+            <span className="storage-legend-size">{seg.dir.human}</span>
+            <span className="storage-legend-pct">{Math.round(seg.frac * 100)}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// X10-180 骨架屏：数据加载时的 shimmer 占位，让页面「先见骨架、再填内容」，
+// 避免打开即显示「未读取/读取中…」再跳变。纯展示，无交互、无 aria 语义负担。
+function Skeleton({ width, height, className, radius }: { width?: number | string; height?: number | string; className?: string; radius?: number | string }) {
+  return (
+    <span
+      className={`skeleton${className ? ` ${className}` : ""}`}
+      style={{ width: width ?? "100%", height: height ?? "14px", borderRadius: radius ?? "6px" }}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** 亮度/音量滑条（X10-181）：保留原生 range 的无障碍与键盘行为，
+    用自定义轨道 + 填充段 + 圆形滑块替换浏览器默认的「原始」样式。
+    已填充比例通过 `--p` 变量驱动轨道渐变，滑块是白底描边圆点。 */
+function DeviceSlider({
+  label,
+  icon,
+  value,
+  max,
+  disabled,
+  ariaLabel,
+  onChange,
+  displayValue,
+}: {
+  label: string;
+  icon: ReactNode;
+  value: number;
+  max: number;
+  disabled: boolean;
+  ariaLabel: string;
+  onChange: (value: number) => void;
+  displayValue: string;
+}) {
+  const pct = max > 0 ? Math.min(100, Math.max(0, Math.round((value / max) * 100))) : 0;
+  return (
+    <div className={`device-control-row${disabled ? " is-disabled" : ""}`}>
+      <span className="device-control-label" title={label}>
+        <span className="device-control-icon" aria-hidden="true">{icon}</span>
+        {label}
+      </span>
+      <div className="device-slider">
+        <input
+          type="range"
+          min={0}
+          max={max}
+          step={1}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(Number(event.target.value))}
+          aria-label={ariaLabel}
+          style={{ "--p": `${pct}%` } as CSSProperties}
+        />
+      </div>
+      <span className="device-control-value">{displayValue}</span>
+    </div>
+  );
+}
+
+/** 亮度图标：太阳轮廓（16 视口，随文字色）。 */
+function BrightnessIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </svg>
+  );
+}
+
+/** 音量图标：喇叭轮廓（16 视口，随文字色）。 */
+function VolumeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 5 6 9H2v6h4l5 4z" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </svg>
+  );
 }
 
 export function lockSummary(report: DeviceLockReport) {
@@ -1137,6 +1309,14 @@ function App() {
   const [fmSearch, setFmSearch] = useState("");
   // 正在操作的条目（行内 loading，只让该行转圈，不整表转圈）。
   const [fmBusyEntry, setFmBusyEntry] = useState<string | null>(null);
+  // X10-180 文件管理视图模式：列表 / 宫格，用户偏好持久化到本机。
+  const [fmView, setFmView] = useState<"list" | "grid">(() => {
+    try { return localStorage.getItem("mirrordock.fmView") === "grid" ? "grid" : "list"; } catch { return "list"; }
+  });
+  function changeFmView(next: "list" | "grid") {
+    setFmView(next);
+    try { localStorage.setItem("mirrordock.fmView", next); } catch { /* 存储不可用则本次会话生效 */ }
+  }
   // X10-60：伴侣端推送「发送区有新文件」的时间戳（null = 无新事件）。
   const [filesChangedHint, setFilesChangedHint] = useState<number | null>(null);
   // X10-60：伴侣端报来的崩溃堆栈（仅内存展示，不落盘、不上传；点「知道了」即散）。
@@ -1684,7 +1864,6 @@ function App() {
   const [powerStorage, setPowerStorage] = useState<DevicePowerStorage | null>(null);
   const [powerSerial, setPowerSerial] = useState<string | null>(null);
   const [powerBusy, setPowerBusy] = useState(false);
-  const [powerError, setPowerError] = useState<string | null>(null);
   // X10-150：设备中心「最近任务」。只记录真实完成的操作（截图/安装/录制），
   // 会话内存态、最多 8 条、不持久化——与预览模板的演示数据严格区分。
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
@@ -1702,60 +1881,40 @@ function App() {
 
   async function loadPowerStorage(serial: string) {
     setPowerBusy(true);
-    setPowerError(null);
     try {
       setPowerStorage(await invoke<DevicePowerStorage>("device_battery_storage", { serial }));
       setPowerSerial(serial);
     } catch (error) {
       setPowerStorage(null);
       setPowerSerial(serial);
-      setPowerError(errorMessage(error, "无法读取电池与存储信息。"));
     } finally {
       setPowerBusy(false);
     }
   }
 
-  // X10-168：设备控制（亮度/音量）与性能快照。数据按设备标记，换设备即失效；
-  // 只读部分进入「设备信息」页自动读取一次，可手动刷新。
-  const [displaySettings, setDisplaySettings] = useState<DeviceDisplaySettings | null>(null);
-  const [displaySerial, setDisplaySerial] = useState<string | null>(null);
-  const [displayBusy, setDisplayBusy] = useState(false);
-  const [performance, setPerformance] = useState<DevicePerformance | null>(null);
-  const [performanceSerial, setPerformanceSerial] = useState<string | null>(null);
-  const [performanceBusy, setPerformanceBusy] = useState(false);
+  // X10-181：设备信息整页快照——一次后端命令读齐电源/存储、亮度/音量、性能、存储分析，
+  // 取代原来进入「设备信息」页的 4 条并发命令（底层 9 个 adb 子进程，开页卡顿主因）。
+  // 数据按设备标记，换设备即失效；进入「设备信息」页自动读取一次，可手动刷新。
+  const [infoSnapshot, setInfoSnapshot] = useState<DeviceInfoSnapshot | null>(null);
+  const [infoSerial, setInfoSerial] = useState<string | null>(null);
+  const [infoBusy, setInfoBusy] = useState(false);
   const [deviceControlError, setDeviceControlError] = useState<string | null>(null);
   const [deviceControlBusy, setDeviceControlBusy] = useState(false);
   const brightnessTimer = useRef<number | null>(null);
 
-  async function loadDisplaySettings(serial: string) {
-    setDisplayBusy(true);
+  async function loadInfoSnapshot(serial: string) {
+    setInfoBusy(true);
     setDeviceControlError(null);
     try {
-      const settings = await invoke<DeviceDisplaySettings>("device_display_settings", { serial });
-      setDisplaySettings(settings);
-      setDisplaySerial(serial);
+      const snap = await invoke<DeviceInfoSnapshot>("device_info_snapshot", { serial });
+      setInfoSnapshot(snap);
+      setInfoSerial(serial);
     } catch (error) {
-      setDisplaySettings(null);
-      setDisplaySerial(serial);
-      setDeviceControlError(errorMessage(error, "无法读取亮度与音量。"));
+      setInfoSnapshot(null);
+      setInfoSerial(serial);
+      setDeviceControlError(errorMessage(error, "无法读取设备信息。"));
     } finally {
-      setDisplayBusy(false);
-    }
-  }
-
-  async function loadDevicePerformance(serial: string) {
-    setPerformanceBusy(true);
-    setDeviceControlError(null);
-    try {
-      const perf = await invoke<DevicePerformance>("device_performance", { serial });
-      setPerformance(perf);
-      setPerformanceSerial(serial);
-    } catch (error) {
-      setPerformance(null);
-      setPerformanceSerial(serial);
-      setDeviceControlError(errorMessage(error, "无法读取设备性能。"));
-    } finally {
-      setPerformanceBusy(false);
+      setInfoBusy(false);
     }
   }
 
@@ -1764,7 +1923,7 @@ function App() {
     setDeviceControlBusy(true);
     try {
       await invoke("set_device_brightness", { serial: readySerial, value });
-      setDisplaySettings((prev) => (prev ? { ...prev, brightness: value } : prev));
+      setInfoSnapshot((prev) => (prev ? { ...prev, display: { ...prev.display, brightness: value } } : prev));
     } catch (error) {
       setDeviceControlError(errorMessage(error, "亮度没有调整。"));
     } finally {
@@ -1777,7 +1936,7 @@ function App() {
     setDeviceControlBusy(true);
     try {
       await invoke("set_device_volume", { serial: readySerial, value });
-      setDisplaySettings((prev) => (prev ? { ...prev, volume: value } : prev));
+      setInfoSnapshot((prev) => (prev ? { ...prev, display: { ...prev.display, volume: value } } : prev));
     } catch (error) {
       setDeviceControlError(errorMessage(error, "音量没有调整。"));
     } finally {
@@ -1788,41 +1947,21 @@ function App() {
   // 滑条拖动 debounce 300ms：拖动过程中只更新本地 UI，松手停顿后提交一次，
   // 避免拖动整条亮度/音量把 adb 命令风暴压向手机。
   function onBrightnessInput(value: number) {
-    setDisplaySettings((prev) => (prev ? { ...prev, brightness: value } : prev));
+    setInfoSnapshot((prev) => (prev ? { ...prev, display: { ...prev.display, brightness: value } } : prev));
     if (brightnessTimer.current) window.clearTimeout(brightnessTimer.current);
     brightnessTimer.current = window.setTimeout(() => void commitBrightness(value), 300);
   }
   function onVolumeInput(value: number) {
-    setDisplaySettings((prev) => (prev ? { ...prev, volume: value } : prev));
+    setInfoSnapshot((prev) => (prev ? { ...prev, display: { ...prev.display, volume: value } } : prev));
     if (brightnessTimer.current) window.clearTimeout(brightnessTimer.current);
     brightnessTimer.current = window.setTimeout(() => void commitVolume(value), 300);
   }
 
-  // X10-169：存储分析与手机文件搜索。数据按设备标记，换设备即失效；
-  // 进入「设备信息」页自动读取一次存储分析（只读），可手动刷新。
-  const [storageAnalysis, setStorageAnalysis] = useState<StorageAnalysis | null>(null);
-  const [storageSerial, setStorageSerial] = useState<string | null>(null);
-  const [storageBusy, setStorageBusy] = useState(false);
+  // X10-169：手机文件搜索。搜索是独立读操作，与快照互不干扰。
   const [searchResults, setSearchResults] = useState<PhoneSearchResult[] | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-
-  async function loadStorageAnalysis(serial: string) {
-    setStorageBusy(true);
-    setDeviceControlError(null);
-    try {
-      const analysis = await invoke<StorageAnalysis>("storage_analysis", { serial });
-      setStorageAnalysis(analysis);
-      setStorageSerial(serial);
-    } catch (error) {
-      setStorageAnalysis(null);
-      setStorageSerial(serial);
-      setDeviceControlError(errorMessage(error, "无法读取存储分析。"));
-    } finally {
-      setStorageBusy(false);
-    }
-  }
 
   async function runPhoneSearch(query: string) {
     if (!readySerial || searchBusy) return;
@@ -4246,22 +4385,17 @@ function App() {
 
   // X10-136：进入设备信息视图自动读取一次电池与存储；换设备即重读。
   // X10-150：设备中心 Hero 卡需要真实电量，进入设备中心也自动读取。
-  // X10-168：进入设备信息视图同时读取亮度/音量与性能快照。
+  // X10-181：进入「设备信息」视图只发**一条** device_info_snapshot（一次 adb 子进程）
+  // 读齐电源/存储、亮度/音量、性能、存储分析；「首页」仍只读电池/存储（Hero 卡）。
   useEffect(() => {
-    if ((view !== "info" && view !== "home") || !readySerial) return;
-    if (powerSerial === readySerial && (powerStorage || powerBusy)) return;
-    void loadPowerStorage(readySerial);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, readySerial]);
-
-  useEffect(() => {
-    if (view !== "info" || !readySerial) return;
-    if (displaySerial === readySerial && (displaySettings || displayBusy)) return;
-    void loadDisplaySettings(readySerial);
-    if (performanceSerial === readySerial && (performance || performanceBusy)) return;
-    void loadDevicePerformance(readySerial);
-    if (storageSerial === readySerial && (storageAnalysis || storageBusy)) return;
-    void loadStorageAnalysis(readySerial);
+    if (!readySerial) return;
+    if (view === "info") {
+      if (infoSerial === readySerial && infoSnapshot) return;
+      void loadInfoSnapshot(readySerial);
+    } else if (view === "home") {
+      if (powerSerial === readySerial && (powerStorage || powerBusy)) return;
+      void loadPowerStorage(readySerial);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, readySerial]);
 
@@ -4390,22 +4524,23 @@ function App() {
   function assistantSections(current: AssistantViewKey): AssistantSection[] {
     switch (current) {
       case "info": {
-        // X10-136：电池与存储摘要——只在数据属于当前设备时显示，换设备即失效。
-        const power = powerSerial && powerSerial === readySerial ? powerStorage : null;
+        // X10-181：电池与存储摘要来自整页快照的 power 节——只在数据属于当前设备时显示，
+        // 换设备即失效；进入「设备信息」页发一条命令读齐全部字段。
+        const power = infoSerial === readySerial ? (infoSnapshot?.power ?? null) : null;
         const batteryText = power
           ? [
               power.battery_level !== null ? `电量 ${power.battery_level}%` : null,
               power.charging === true ? "充电中" : power.charging === false ? "未充电" : null,
-              power.temperature !== null ? `${power.temperature.toFixed(1)}°C` : null,
+              power.temperature != null ? `${power.temperature.toFixed(1)}°C` : null,
             ]
               .filter(Boolean)
               .join(" · ") || "字段缺失"
-          : powerError ?? (powerBusy ? "读取中…" : "尚未读取");
+          : deviceControlError ?? (infoBusy ? "读取中…" : "尚未读取");
         const storageText = power
           ? power.storage_total
             ? `总 ${power.storage_total} · 可用 ${power.storage_free ?? "未知"}`
             : "未读取到存储信息"
-          : powerError ?? (powerBusy ? "读取中…" : "尚未读取");
+          : deviceControlError ?? (infoBusy ? "读取中…" : "尚未读取");
         return [
           {
             kind: "kv",
@@ -4426,55 +4561,43 @@ function App() {
               <section className="card">
                 <div className="card-head">
                   <h3 className="card-title">设备控制与性能</h3>
-                  <span className="badge neutral">{readySerial ? (displayBusy || performanceBusy ? "读取中…" : "已读取") : "未连接"}</span>
+                  <span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : "已读取") : "未连接"}</span>
                   <span className="spacer" />
                 </div>
                 <div className="card-body">
                   {deviceControlError && <p className="setting-desc warn" role="alert">{deviceControlError}</p>}
-                  <label className="device-control-row">
-                    <span className="device-control-label">亮度</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={255}
-                      step={1}
-                      value={displaySettings?.brightness ?? 0}
-                      disabled={!readySerial || displayBusy || deviceControlBusy}
-                      onChange={(event) => onBrightnessInput(Number(event.target.value))}
-                      aria-label="屏幕亮度"
-                    />
-                    <span className="device-control-value">
-                      {displaySettings?.brightness != null ? `${Math.round((displaySettings.brightness / 255) * 100)}%` : "—"}
-                    </span>
-                  </label>
-                  <label className="device-control-row">
-                    <span className="device-control-label">音量</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={15}
-                      step={1}
-                      value={displaySettings?.volume ?? 0}
-                      disabled={!readySerial || displayBusy || deviceControlBusy}
-                      onChange={(event) => onVolumeInput(Number(event.target.value))}
-                      aria-label="媒体音量"
-                    />
-                    <span className="device-control-value">
-                      {displaySettings?.volume != null ? `${Math.round((displaySettings.volume / 15) * 100)}%` : "—"}
-                    </span>
-                  </label>
+                  <DeviceSlider
+                    label="亮度"
+                    icon={<BrightnessIcon />}
+                    value={infoSnapshot?.display?.brightness ?? 0}
+                    max={255}
+                    disabled={!readySerial || infoBusy || deviceControlBusy}
+                    ariaLabel="屏幕亮度"
+                    onChange={onBrightnessInput}
+                    displayValue={infoSnapshot?.display?.brightness != null ? `${Math.round((infoSnapshot.display.brightness / 255) * 100)}%` : "—"}
+                  />
+                  <DeviceSlider
+                    label="音量"
+                    icon={<VolumeIcon />}
+                    value={infoSnapshot?.display?.volume ?? 0}
+                    max={15}
+                    disabled={!readySerial || infoBusy || deviceControlBusy}
+                    ariaLabel="媒体音量"
+                    onChange={onVolumeInput}
+                    displayValue={infoSnapshot?.display?.volume != null ? `${Math.round((infoSnapshot.display.volume / 15) * 100)}%` : "—"}
+                  />
                   <div className="kv-grid">
                     <div className="device-metric">
                       <span className="device-metric-label">CPU 占用</span>
-                      <strong className="device-metric-value">{performance?.cpu_percent != null ? `${performance.cpu_percent.toFixed(1)}%` : "未读取"}</strong>
+                      <strong className="device-metric-value">{infoSnapshot?.performance?.cpu_percent != null ? `${infoSnapshot.performance.cpu_percent.toFixed(1)}%` : infoBusy ? <Skeleton width={52} height={14} /> : "未读取"}</strong>
                     </div>
                     <div className="device-metric">
                       <span className="device-metric-label">内存</span>
-                      <strong className="device-metric-value">{performance?.mem_total_mb != null ? `${performance.mem_avail_mb ?? "?"} / ${performance.mem_total_mb} MB` : "未读取"}</strong>
+                      <strong className="device-metric-value">{infoSnapshot?.performance?.mem_total_mb != null ? `${infoSnapshot.performance.mem_avail_mb ?? "?"} / ${infoSnapshot.performance.mem_total_mb} MB` : infoBusy ? <Skeleton width={72} height={14} /> : "未读取"}</strong>
                     </div>
                     <div className="device-metric">
                       <span className="device-metric-label">电池温度</span>
-                      <strong className="device-metric-value">{performance?.temperature != null ? `${performance.temperature.toFixed(1)}°C` : "未读取"}</strong>
+                      <strong className="device-metric-value">{infoSnapshot?.performance?.temperature != null ? `${infoSnapshot.performance.temperature.toFixed(1)}°C` : infoBusy ? <Skeleton width={48} height={14} /> : "未读取"}</strong>
                     </div>
                   </div>
                 </div>
@@ -4482,10 +4605,10 @@ function App() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => readySerial && void loadDevicePerformance(readySerial)}
-                    disabled={performanceBusy || !readySerial}
+                    onClick={() => readySerial && void loadInfoSnapshot(readySerial)}
+                    disabled={infoBusy || !readySerial}
                   >
-                    刷新性能
+                    刷新
                   </button>
                   <span className="spacer" />
                   <span>仅调节亮度/音量并读取性能，不修改其他设置</span>
@@ -4499,38 +4622,33 @@ function App() {
               <section className="card">
                 <div className="card-head">
                   <h3 className="card-title">存储分析与文件搜索</h3>
-                  <span className="badge neutral">{readySerial ? (storageBusy ? "读取中…" : "已读取") : "未连接"}</span>
+                  <span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : "已读取") : "未连接"}</span>
                 </div>
                 <div className="card-body">
                   <div className="kv-grid">
                     <div className="device-metric">
                       <span className="device-metric-label">总容量</span>
-                      <strong className="device-metric-value">{storageAnalysis?.total ?? "未读取"}</strong>
+                      <strong className="device-metric-value">{infoSnapshot?.storage?.total ?? (infoBusy ? <Skeleton width={64} height={14} /> : "未读取")}</strong>
                     </div>
                     <div className="device-metric">
                       <span className="device-metric-label">已用</span>
-                      <strong className="device-metric-value">{storageAnalysis?.used ?? "未读取"}</strong>
+                      <strong className="device-metric-value">{infoSnapshot?.storage?.used ?? (infoBusy ? <Skeleton width={56} height={14} /> : "未读取")}</strong>
                     </div>
                     <div className="device-metric">
                       <span className="device-metric-label">可用</span>
-                      <strong className="device-metric-value">{storageAnalysis?.free ?? "未读取"}</strong>
+                      <strong className="device-metric-value">{infoSnapshot?.storage?.free ?? (infoBusy ? <Skeleton width={60} height={14} /> : "未读取")}</strong>
                     </div>
                   </div>
-                  {storageAnalysis && storageAnalysis.top_dirs?.length ? (
-                    <div className="storage-dir-list">
-                      {storageAnalysis.top_dirs.map((dir) => (
-                        <div key={dir.name} className="storage-dir-row">
-                          <span className="storage-dir-name">{dir.name}</span>
-                          <span className="storage-dir-bar">
-                            <span
-                              className="storage-dir-fill"
-                              style={{ width: `${dirFillPercent(storageAnalysis, dir.bytes)}%` }}
-                            />
-                          </span>
-                          <span className="storage-dir-size">{dir.human}</span>
-                        </div>
-                      ))}
+                  {infoBusy && !infoSnapshot ? (
+                    <div className="storage-donut-wrap" aria-hidden="true">
+                      <Skeleton width={168} height={168} radius={84} className="storage-skeleton-ring" />
+                      <div className="storage-legend" style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                        {[0, 1, 2, 3].map((i) => <Skeleton key={i} width={`${88 - i * 8}%`} height={12} />)}
+                      </div>
                     </div>
+                  ) : null}
+                  {infoSnapshot?.storage?.top_dirs?.length ? (
+                    <StorageDonut analysis={infoSnapshot.storage} />
                   ) : null}
                   <div className="phone-search-row">
                     <input
@@ -4578,10 +4696,10 @@ function App() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => readySerial && void loadStorageAnalysis(readySerial)}
-                    disabled={storageBusy || !readySerial}
+                    onClick={() => readySerial && void loadInfoSnapshot(readySerial)}
+                    disabled={infoBusy || !readySerial}
                   >
-                    刷新存储分析
+                    刷新
                   </button>
                   <span className="spacer" />
                   <span>分析公共存储顶层目录占用；搜索跳过低权限目录</span>
@@ -4592,8 +4710,7 @@ function App() {
           {
             kind: "actions",
             actions: [
-              { label: "刷新电池 / 存储", onClick: () => readySerial && void loadPowerStorage(readySerial), disabled: powerBusy || !readySerial },
-              { label: "刷新设备控制", onClick: () => readySerial && void loadDisplaySettings(readySerial), disabled: displayBusy || !readySerial },
+              { label: "刷新设备信息", onClick: () => readySerial && void loadInfoSnapshot(readySerial), disabled: infoBusy || !readySerial },
               { label: "预览诊断内容", onClick: () => void previewDiagnostics(), disabled: diagnosticsBusy },
               { label: "导出诊断包", onClick: () => void exportDiagnostics(), disabled: diagnosticsBusy || !diagnostics },
             ],
@@ -5219,6 +5336,24 @@ function App() {
                       刷新
                     </button>
                     <span className="spacer" />
+                    <div className="fm-view-seg" role="group" aria-label="视图切换">
+                      <button
+                        type="button"
+                        className={`fm-view-btn${fmView === "list" ? " active" : ""}`}
+                        onClick={() => changeFmView("list")}
+                        aria-pressed={fmView === "list"}
+                      >
+                        列表
+                      </button>
+                      <button
+                        type="button"
+                        className={`fm-view-btn${fmView === "grid" ? " active" : ""}`}
+                        onClick={() => changeFmView("grid")}
+                        aria-pressed={fmView === "grid"}
+                      >
+                        宫格
+                      </button>
+                    </div>
                     <input
                       className="fm-search"
                       type="search"
@@ -5239,6 +5374,49 @@ function App() {
                   ) : visible.length === 0 ? (
                     <div className="empty hint">
                       <p>{query ? `没有匹配「${fmSearch}」的条目。` : "这个文件夹是空的。"}</p>
+                    </div>
+                  ) : fmView === "grid" ? (
+                    <div className="fm-grid" role="list" aria-label="手机存储目录（宫格视图）">
+                      {visible.map((entry) => {
+                        const isDir = entry.kind === "dir";
+                        const busy = fmBusyEntry === entry.name;
+                        return (
+                          <div className="fm-tile" role="listitem" key={entry.name}>
+                            <button
+                              type="button"
+                              className="fm-tile-main"
+                              disabled={busy}
+                              onClick={() => transferDeviceSerial && void fmOpenEntry(transferDeviceSerial, entry)}
+                              title={isDir ? `打开文件夹 ${entry.name}` : `下载 ${entry.name}`}
+                            >
+                              <span className={`fm-tile-icon${isDir ? " dir" : ""}`} aria-hidden="true">
+                                {isDir ? (
+                                  <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                                ) : (
+                                  <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" /><path d="M14 2v6h6" /></svg>
+                                )}
+                              </span>
+                              <span className="fm-tile-name" title={entry.name}>{entry.name}</span>
+                              <span className="fm-tile-meta">{isDir ? "文件夹" : fmSize(entry)}</span>
+                            </button>
+                            <span className="fm-tile-actions">
+                              {busy ? (
+                                <span className="hint">处理中…</span>
+                              ) : (
+                                <>
+                                  {isDir ? (
+                                    <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmOpenEntry(transferDeviceSerial, entry)}>打开</button>
+                                  ) : (
+                                    <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmDownload(transferDeviceSerial, entry)}>下载</button>
+                                  )}
+                                  <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmRename(transferDeviceSerial, entry)}>重命名</button>
+                                  <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmDelete(transferDeviceSerial, entry)}>删除</button>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="table-wrap" role="region" aria-label="手机存储目录" tabIndex={0}>

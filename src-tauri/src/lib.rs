@@ -419,6 +419,13 @@ trait AdbRuntime: Send + Sync {
     fn storage_analysis(&self, _serial: &str) -> Result<String, std::io::Error> {
         Err(std::io::Error::other("storage_analysis not implemented"))
     }
+    /// 设备信息整页快照原始输出（X10-181）：把电池/存储、亮度/音量、性能、存储分析
+    /// 全部读操作合并进**一次** `adb shell` 复合命令（节间用 `\nMDxxx\n` 标记分隔），
+    /// 由调用方一次性解析。只读。这样进入「设备信息」页从 4 条并发命令、9 个 adb
+    /// 子进程降到 1 条命令、1 个子进程，避免命令风暴压向手机（用户反馈开页卡顿）。
+    fn info_snapshot(&self, _serial: &str) -> Result<String, std::io::Error> {
+        Err(std::io::Error::other("info_snapshot not implemented"))
+    }
     /// 公共存储全盘文件搜索原始输出（X10-169）：`find /storage/emulated/0 -type f
     /// -iname *<query>*`（跳过 Android/data、Android/obb），由调用方解析。只读。
     fn search_phone_files(&self, _serial: &str, _query: &str) -> Result<String, std::io::Error> {
@@ -1412,6 +1419,27 @@ impl AdbRuntime for SystemAdbRuntime {
         ])
         .unwrap_or_default();
         Ok(format!("--- df ---\n{df}\n--- du ---\n{du}"))
+    }
+
+    /// 设备信息整页快照（X10-181）：**一次** `adb shell` 复合只读脚本读齐所有字段。
+    ///
+    /// 用 `printf '\nMDxxx\n'` 作节标记（前后各带换行，保证标记独占一行，即使上一
+    /// 命令输出不带尾部换行也不会粘连），末尾 `; true` 保证整链退出码为 0——任一
+    /// 子命令失败只让对应节为空，不会拖垮整页（与之前每字段单独命令、失败只丢该字段
+    /// 的行为等价，只是从 9 个 adb 子进程合并成 1 个）。所有子命令都是固定字面量，
+    /// 序列号已过 `validate_serial` 白名单校验，无任何用户输入拼接。
+    fn info_snapshot(&self, serial: &str) -> Result<String, std::io::Error> {
+        Self::capture(&[
+            "-s",
+            serial,
+            "shell",
+            "printf '\\nMDBAT\\n'; dumpsys battery; printf '\\nMDDF1\\n'; df -h /sdcard; \
+             printf '\\nMDBRIGHT\\n'; settings get system screen_brightness; \
+             printf '\\nMDVOL\\n'; media volume --stream 3 --get; \
+             printf '\\nMDTOP\\n'; top -n 1 -b; printf '\\nMDMEM\\n'; cat /proc/meminfo; \
+             printf '\\nMDDF2\\n'; df -h /storage/emulated/0; printf '\\nMDDU\\n'; \
+             du -sh /storage/emulated/0/*; printf '\\nMDEND\\n'; true",
+        ])
     }
 
     fn search_phone_files(&self, serial: &str, query: &str) -> Result<String, std::io::Error> {
@@ -9167,6 +9195,19 @@ fn storage_analysis(
     result
 }
 
+/// 读取设备信息整页快照（X10-181）：一次读齐电源/存储、亮度/音量、性能、存储分析。
+/// 只读。进入「设备信息」页只调这一条，取代原来的 4 条并发命令。
+#[tauri::command]
+fn device_info_snapshot(
+    runtimes: State<AppRuntimes>,
+    log: State<DiagnosticsLog>,
+    serial: String,
+) -> Result<DeviceInfoSnapshot, AppError> {
+    let result = device_info_snapshot_with(&runtimes, serial.clone());
+    log.record_outcome("info_snapshot", result.as_ref().err(), &[&serial]);
+    result
+}
+
 /// 搜索手机公共存储文件（X10-169）：`find -iname *query*`。只读。
 #[tauri::command]
 fn search_phone_files(
@@ -9646,7 +9687,7 @@ fn device_performance_with(
 }
 
 /// 存储分析（X10-169）：设备存储卷摘要 + 公共存储顶层目录占用。
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 struct StorageAnalysis {
     /// 存储卷摘要（人类可读或 null，读不到如实返回）。
     total: Option<String>,
@@ -9827,6 +9868,70 @@ fn storage_analysis_with(
         )
     })?;
     Ok(parse_storage_analysis(&raw))
+}
+
+/// 设备信息整页快照（X10-181）：一次读齐电源/存储、亮度/音量、性能、存储分析。
+/// 各节独立解析，任一节缺失（节间标记缺失或命令失败）如实返回默认值，不拖垮整页。
+#[derive(Serialize, Clone, Default, Debug)]
+struct DeviceInfoSnapshot {
+    power: DevicePowerStorage,
+    display: DeviceDisplaySettings,
+    performance: DevicePerformance,
+    storage: StorageAnalysis,
+}
+
+/// 取 `start` 与 `end` 两个标记之间的原始子串。任一标记缺失则返回空串——
+/// 对应子命令失败/设备不支持该命令时，该节如实为空，由各解析器按「缺失」处理。
+fn section<'a>(raw: &'a str, start: &str, end: &str) -> &'a str {
+    let Some(after) = raw.split(start).nth(1) else {
+        return "";
+    };
+    let end_idx = after.find(end).unwrap_or(after.len());
+    &after[..end_idx]
+}
+
+/// 解析一次 `info_snapshot` 复合输出（X10-181）。
+///
+/// 复刻各独立命令的解析，但把 `dumpsys battery` 读一次喂给「电源存储」与「性能」两处
+/// （消除原来 device_battery_storage 与 device_performance 各读一遍的重复开销）。
+fn parse_info_snapshot(raw: &str) -> DeviceInfoSnapshot {
+    let battery = section(raw, "\nMDBAT\n", "\nMDDF1\n");
+    let df1 = section(raw, "\nMDDF1\n", "\nMDBRIGHT\n");
+    let bright = section(raw, "\nMDBRIGHT\n", "\nMDVOL\n");
+    let vol = section(raw, "\nMDVOL\n", "\nMDTOP\n");
+    let top = section(raw, "\nMDTOP\n", "\nMDMEM\n");
+    let mem = section(raw, "\nMDMEM\n", "\nMDDF2\n");
+    let df2 = section(raw, "\nMDDF2\n", "\nMDDU\n");
+    let du = section(raw, "\nMDDU\n", "\nMDEND\n");
+    DeviceInfoSnapshot {
+        power: parse_battery_storage(&format!("{battery}\n--- df ---\n{df1}")),
+        display: DeviceDisplaySettings {
+            brightness: parse_screen_brightness(bright),
+            volume: parse_media_volume(vol),
+        },
+        performance: parse_performance(&format!(
+            "--- top ---\n{top}\n--- meminfo ---\n{mem}\n--- battery ---\n{battery}"
+        )),
+        storage: parse_storage_analysis(&format!("--- df ---\n{df2}\n--- du ---\n{du}")),
+    }
+}
+
+fn device_info_snapshot_with(
+    runtimes: &AppRuntimes,
+    serial: String,
+) -> Result<DeviceInfoSnapshot, AppError> {
+    let serial = validate_serial(&serial)?;
+    if let Some(error) = device_readiness_error(device_lookup(runtimes, &serial)) {
+        return Err(error);
+    }
+    let raw = runtimes.adb.info_snapshot(&serial).map_err(|_| {
+        AppError::new(
+            "info_snapshot_failed",
+            "无法读取设备信息。",
+            "请确认连接仍然有效，然后重试。",
+        )
+    })?;
+    Ok(parse_info_snapshot(&raw))
 }
 
 fn search_phone_files_with(
@@ -11113,6 +11218,7 @@ pub fn run() {
             set_device_volume,
             device_performance,
             storage_analysis,
+            device_info_snapshot,
             search_phone_files,
             fetch_file_from_device,
             delete_device_file,
@@ -11318,6 +11424,8 @@ mod tests {
         performance_output: Option<String>,
         /// `storage_analysis` 的 canned 输出（X10-169 解析测试用）。
         storage_analysis_output: Option<String>,
+        /// `info_snapshot` 的 canned 输出（X10-181 解析测试用）。
+        info_snapshot_output: Option<String>,
         /// `search_phone_files` 的 canned 输出（X10-169 解析测试用）。
         search_output: Option<String>,
         /// 为真时 `connect` 一律失败（模拟无线调试已关/未配对）。
@@ -11880,6 +11988,14 @@ mod tests {
                 .unwrap()
                 .push(format!("storage_analysis {serial}"));
             Ok(self.storage_analysis_output.clone().unwrap_or_default())
+        }
+
+        fn info_snapshot(&self, serial: &str) -> Result<String, std::io::Error> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("info_snapshot {serial}"));
+            Ok(self.info_snapshot_output.clone().unwrap_or_default())
         }
 
         fn search_phone_files(&self, serial: &str, query: &str) -> Result<String, std::io::Error> {
@@ -16217,6 +16333,101 @@ mod tests {
         assert_eq!(parse_human_size("12K"), 12288);
         assert_eq!(parse_human_size("1024"), 1024);
         assert_eq!(parse_human_size(""), 0);
+    }
+
+    #[test]
+    fn info_snapshot_parses_all_sections_in_one_shot() {
+        // 模拟一次 `adb shell` 复合输出：`printf '\nMDxxx\n'` 产生的节标记（前后换行）。
+        let raw = concat!(
+            "\nMDBAT\nlevel: 90\ntemperature: 330\nplugged: 1\n",
+            "\nMDDF1\nFilesystem Size Used Avail Use% Mounted on\n",
+            "/dev/block/dm-0 107G 52G 55G 49% /storage/emulated/0\n",
+            "\nMDBRIGHT\n255\n",
+            "\nMDVOL\nCurrent volume: 7 (stream 3, ...)\n",
+            "\nMDTOP\nCpu: 10% usr 4% sys 0% nic 86% idle\n",
+            "\nMDMEM\nMemTotal: 4000000 kB\nMemAvailable: 2000000 kB\n",
+            "\nMDDF2\nFilesystem Size Used Avail Use% Mounted on\n",
+            "/dev/block/dm-0 107G 52G 55G 49% /storage/emulated/0\n",
+            "\nMDDU\n1.2G\t/storage/emulated/0/Android\n",
+            "345M\t/storage/emulated/0/Download\n",
+            "\nMDEND\n",
+        );
+        let snap = parse_info_snapshot(raw);
+        // 电源存储
+        assert_eq!(snap.power.battery_level, Some(90));
+        assert_eq!(snap.power.charging, Some(true));
+        assert_eq!(snap.power.temperature, Some(33.0));
+        assert_eq!(snap.power.storage_total.as_deref(), Some("107G"));
+        assert_eq!(snap.power.storage_free.as_deref(), Some("55G"));
+        // 亮度/音量
+        assert_eq!(snap.display.brightness, Some(255));
+        assert_eq!(snap.display.volume, Some(7));
+        // 性能：battery 复用了电源节，没有重复读
+        assert_eq!(snap.performance.cpu_percent, Some(14.0));
+        assert_eq!(snap.performance.mem_total_mb, Some(3906));
+        assert_eq!(snap.performance.mem_avail_mb, Some(1953));
+        assert_eq!(snap.performance.temperature, Some(33.0));
+        // 存储分析
+        assert_eq!(snap.storage.total.as_deref(), Some("107G"));
+        assert_eq!(snap.storage.top_dirs.len(), 2);
+        assert_eq!(snap.storage.top_dirs[0].name, "Android");
+    }
+
+    #[test]
+    fn info_snapshot_degrades_to_defaults_when_sections_missing() {
+        // 设备不支持 `du` 或命令中途失败：对应节为空，整页仍可解析，不拖垮。
+        let raw = concat!(
+            "\nMDBAT\nlevel: 50\n",
+            "\nMDDF1\nFilesystem Size Used Avail Use% Mounted on\n",
+            "/dev/block/dm-0 107G 52G 55G 49% /storage/emulated/0\n",
+            "\nMDBRIGHT\nnull\n",
+            "\nMDVOL\n",
+            "\nMDTOP\n",
+            "\nMDMEM\n",
+            "\nMDDF2\n",
+            "\nMDDU\n",
+            "\nMDEND\n",
+        );
+        let snap = parse_info_snapshot(raw);
+        assert_eq!(snap.power.battery_level, Some(50));
+        assert_eq!(snap.display.brightness, None, "null → 缺失");
+        assert_eq!(snap.display.volume, None, "空节 → 缺失");
+        assert_eq!(snap.performance.cpu_percent, None, "空 top → 缺失");
+        assert_eq!(snap.storage.total, None, "空 df2 → 缺失");
+        assert!(snap.storage.top_dirs.is_empty());
+    }
+
+    #[test]
+    fn device_info_snapshot_issues_one_adb_call() {
+        let mut adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
+        adb.info_snapshot_output = Some(concat!(
+            "\nMDBAT\nlevel: 90\n",
+            "\nMDDF1\n",
+            "\nMDBRIGHT\n255\n",
+            "\nMDVOL\nCurrent volume: 7 (stream 3, ...)\n",
+            "\nMDTOP\n",
+            "\nMDMEM\n",
+            "\nMDDF2\n",
+            "\nMDDU\n",
+            "\nMDEND\n",
+        ).to_owned());
+        let calls = Arc::clone(&adb.calls);
+        let runtimes = screenshot_runtimes(adb);
+        let snap = device_info_snapshot_with(&runtimes, "phone".into()).unwrap();
+        let recorded = calls.lock().unwrap().clone();
+        // 整页只发一条 info_snapshot，不再并发 battery/display/performance/storage。
+        assert_eq!(
+            recorded.iter().filter(|c| c.starts_with("info_snapshot")).count(),
+            1
+        );
+        assert!(
+            !recorded.iter().any(|c| c.starts_with("battery_storage")
+                || c.starts_with("performance_snapshot")
+                || c.starts_with("storage_analysis")),
+            "快照路径不应再单独读电源/性能/存储"
+        );
+        assert_eq!(snap.display.brightness, Some(255));
+        assert_eq!(snap.power.battery_level, Some(90));
     }
 
     #[test]

@@ -1835,3 +1835,41 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **修复**：`.gallery-thumb-name` 加 `display:block` 兜底（不再依赖父 flex 块级化）；全站扫描发现并一并修复 5 处同构隐患（`<span>`+nowrap+裁切三件套+缺 display:block）：`.phone-search-name`、`.phone-search-path`、`.nav-label`、`.storage-dir-name`、`.side-foot .hint-line`——全部补 `display:block`（纯兜底，零视觉回归）。
 - **验证**：`pnpm build`（tsc+vite）exit 0（新 asset `index-Rp1Hjg6J.js`+`index-BHugCE9e.css`）；`pnpm vitest run` 161/161 全绿；Playwright 修复后基线 + 模拟 WebKit flex 失效**两种状态均 `display:block/90px/零溢出`**；截图 `walk-album-fixed.png` 长名全部省略号截断、无重叠。
 - **状态**：✅ **已发版 v0.4.51-beta（2026-11-30 07:49:17Z）**。commit `4891e18`（代码）+ `b4676e9`（版本/文档/台账）已推送 main；tag `v0.4.51-beta`（annotated，object `61876767`）解引用指向 `b4676e9`（发版时 HEAD，非幽灵）。CI run `46374957778` completed success；Release `463051932`，34 assets 全齐，latest.json version=0.4.51，四平台（darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64）url/signature 齐全，notes 以 `## 本版更新内容` 开头。**后续待用户升级实测**：相册长文件名是否不再重叠/溢出（macOS 客户端尤其）。
+
+## X10-180 存储分析环形图 + 文件管理列表/宫格切换 + 骨架屏 + 健壮性兜底（A+B+C+E，2026-11-30 午后）
+- **用户请求**：① 相册/设备信息打开卡顿；② 存储分析「时尚一些、给个饼图」；③ 文件管理像电脑文件夹、支持列表/宫格切换；④ 交互整体升级。
+- **范围（用户拍板 A+B+C+E）**：存储饼图（环形图）+ 文件宫格切换 + 骨架屏 + 健壮性修复。
+- **实现**：
+  - `StorageDonut` 组件替换原横向占用条：SVG 环形图（8 段封顶、超出循环取色、固定中间调浅/深主题可读）+ 中心已用摘要 + 图例。
+  - `fmView` 状态（'list'|'grid'）+ 分段控件 + 宫格渲染分支（11 瓦片：7 文件夹+4 文件），localStorage 持久化。
+  - `Skeleton` shimmer 接入性能/存储指标加载态（11 个骨架）。
+  - 健壮性兜底：`.toFixed` 守卫放宽（`!== null`→`!= null`），避免后端返回 null 时渲染崩溃。
+- **验证**：build exit 0；vitest 161/161 全绿；mock Tauri 运行时离线走查 5 次 0 console 错误（环形图 8 段+图例+中心 71.6GB；宫格 11 瓦片+持久化；骨架屏 11 个 shimmer）。
+- **状态**：实现 + 验证完成，**未发版（待用户拍板是否随 X10-181 一起发版）**。
+
+## X10-181 设备信息整页快照单命令合并 + 亮度/音量自定义滑条（2026-11-30 晚）
+- **用户请求**：① 「设备信息页并发 4 个命令会不会卡，能优化吗」；② 「亮度+音量调节按钮，进度条太原始了，优化下」。
+- **诊断（实测，非猜测）**：
+  - 进入「设备信息」页前端同时 `void` 4 条 invoke：`device_battery_storage`（2 个 adb 子进程）+ `device_display_settings`（2）+ `device_performance`（3）+ `storage_analysis`（2）＝ **9 个 adb 子进程并发**压向手机，且 `dumpsys battery` 读 2 遍、`df` 读 2 遍（重复浪费）。这是「开页卡顿」的并发主因。
+- **优化（后端单命令合并）**：
+  - 新增 `device_info_snapshot` Tauri 命令：**一次** `adb shell` 复合只读脚本（`printf '\nMDxxx\n'` 节标记 + 末尾 `; true` 保证任一分命令失败只让该节为空、不拖垮整页）读齐电池/存储、亮度/音量、性能、存储分析 → `parse_info_snapshot` 复用现有解析器（`dumpsys battery` 只读一次喂给电源与性能两处，消除重复）。
+  - **9 个 adb 子进程 → 1 个**；前端进「设备信息」页由 4 条并发命令降到 1 条。
+- **优化（前端）**：`infoSnapshot` 单状态 + `loadInfoSnapshot` 替换原 4 组状态/加载器；`useEffect` 按视图路由（info→快照，home→电源/Hero）；刷新按钮统一为「刷新」；「只读设备摘要」/「设备控制与性能」/「存储分析与文件搜索」三卡均读自快照；移除死状态 `powerError`。
+- **UI 升级（滑条）**：新增 `DeviceSlider` 组件——保留原生 range 的键盘/无障碍行为，替换浏览器默认「原始」样式为自定义视觉：圆角胶囊轨道 + `--p` 变量驱动的 accent 填充段 + 白底描边圆形滑块（悬停/按下缩放 + 聚焦环）+ 亮度（太阳）/音量（喇叭）图标 + 右侧百分比。
+- **验证**：`cargo test` 273/273（新增 `info_snapshot_parses_all_sections_in_one_shot`、`info_snapshot_degrades_to_defaults_when_sections_missing`、`device_info_snapshot_issues_one_adb_call`）；`cargo clippy` 干净；`pnpm build` exit 0；`pnpm vitest run` 161/161（测试 mock 改到 `device_info_snapshot`）；mock Tauri 运行时离线走查（真实 dist）：设备信息页三卡 + 环形图 + 自定义滑条 0 console 错误，滑条拖到 80% 填充段/百分比/滑块同步更新（截图 `walk-x181-info.png`/`walk-x181-slider80.png`）。
+- **状态**：实现 + 验证完成，**未发版（待用户拍板；与未提交的 X10-180 A+B+C+E 同批）**。
+
+## X10-182 相册网格对齐预览 140px + 交互细节打磨（D+F，2026-11-30 夜）
+- **用户请求**：① 相册网格对齐预览 140px；② 交互细节打磨（「设计太敷衍」整体诉求的收尾批）。
+- **范围（D+F）**：相册宫格视觉语言对齐预览 `.album-grid` + 全局按钮/chip/缩略图交互态。
+- **D（网格对齐预览）**：
+  - `.gallery-preview-grid`：`minmax(96px,1fr)` gap 10px → **`minmax(140px,1fr)` gap `var(--sp-3)`（12px）**，与预览 `.album-grid` 一致。
+  - 缩略图/视频占位由固定 `height:64px` → **`aspect-ratio:1` 方形**（img/占位 span 同方形），宽度拉满单元格。
+  - 保持客户端真实模型（MediaStore 媒体库 + 类型筛选 + 搜索 + 灯箱 + 取回），不照搬预览的演示「按日期分组/多选」，符合「真实状态原则」。
+- **F（交互打磨）**：
+  - `.gallery-thumb`：悬停轻抬 `translateY(-1px)` + accent 投影 + accent 边框；按下 `scale(.98)`；`:focus-visible` 聚焦环；平滑过渡。
+  - `.btn`：`:focus-visible` 聚焦环 + 按下 `scale(.985)`（非禁用态）。
+  - `.assistant-chip` / `.chip`：`:focus-visible` 聚焦环 + 过渡补全（含背景）。
+- **验证**：`pnpm build` exit 0；`pnpm vitest run` 161/161；mock Tauri 运行时离线走查（真实 dist，SVG data-URI 缩略图 + 恒等 convertFileSrc 让图真实渲染）：相册页 10 方图 + 3 方视频占位，实测网格 9 列 × ~152.7px（min 140px）+ gap 12px + 方形 137×137 + **0 横向溢出**；悬停实测 transform `translateY(-1px)` + accent 投影 + 边框变 accent；**0 console 错误**（截图 `walk-x182-album.png`）。
+  - 走查踩坑记录：`getVersion()` 走 `invoke('plugin:app|version')`，默认 `{}` 会让 `setAppVersion({})` 且 footer 渲染 `{appVersion}` → React error #31 空树——**必须 mock 成字符串**；`__TAURI_EVENT_PLUGIN_INTERNALS__` 是**顶层全局**而非 `__TAURI_INTERNALS__` 内嵌。
+- **状态**：实现 + 验证完成，**未发版（待用户拍板；与 X10-180/181 同批）**。

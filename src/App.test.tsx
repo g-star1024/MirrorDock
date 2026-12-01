@@ -1529,17 +1529,13 @@ describe("device control (X10-168)", () => {
       if (cmd === "check_adb_devices") {
         return Promise.resolve(adbCheck({ devices: [testDevice("phone", "Pixel 8", "ready")] }));
       }
-      if (cmd === "device_battery_storage") {
-        return Promise.resolve({ battery_level: 80, charging: true, temperature: 30, storage_total: "107G", storage_free: "55G" });
-      }
-      if (cmd === "device_display_settings") {
-        return Promise.resolve({ brightness: 128, volume: 7 });
-      }
-      if (cmd === "device_performance") {
-        return Promise.resolve({ cpu_percent: 14.5, mem_total_mb: 3906, mem_avail_mb: 1953, temperature: 33 });
-      }
-      if (cmd === "storage_analysis") {
-        return Promise.resolve({ total: "107G", free: "55G", used: "52G", top_dirs: [] });
+      if (cmd === "device_info_snapshot") {
+        return Promise.resolve({
+          power: { battery_level: 80, charging: true, temperature: 30, storage_total: "107G", storage_free: "55G" },
+          display: { brightness: 128, volume: 7 },
+          performance: { cpu_percent: 14.5, mem_total_mb: 3906, mem_avail_mb: 1953, temperature: 33 },
+          storage: { total: "107G", free: "55G", used: "52G", top_dirs: [] },
+        });
       }
       if (cmd === "list_device_files") return Promise.resolve([]);
       const custom = extra?.(cmd);
@@ -1552,16 +1548,14 @@ describe("device control (X10-168)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "设备信息" }));
   }
 
-  it("loads_display_settings_and_performance_on_entering", async () => {
+  it("loads_info_snapshot_on_entering", async () => {
     withInfoDevice();
     await openInfo();
 
     expect(await screen.findByText("设备控制与性能")).toBeInTheDocument();
     await waitFor(() => {
-      const disp = invokeMock.mock.calls.find(([cmd]) => cmd === "device_display_settings");
-      expect(disp?.[1]).toMatchObject({ serial: "phone" });
-      const perf = invokeMock.mock.calls.find(([cmd]) => cmd === "device_performance");
-      expect(perf?.[1]).toMatchObject({ serial: "phone" });
+      const call = invokeMock.mock.calls.find(([cmd]) => cmd === "device_info_snapshot");
+      expect(call?.[1]).toMatchObject({ serial: "phone" });
     });
     // 性能指标用真实数据渲染（非演示）。
     expect(await screen.findByText("14.5%")).toBeInTheDocument();
@@ -1599,22 +1593,18 @@ describe("storage & file search (X10-169)", () => {
       if (cmd === "check_adb_devices") {
         return Promise.resolve(adbCheck({ devices: [testDevice("phone", "Pixel 8", "ready")] }));
       }
-      if (cmd === "device_battery_storage") {
-        return Promise.resolve({ battery_level: 80, charging: true, temperature: 30, storage_total: "107G", storage_free: "55G" });
-      }
-      if (cmd === "device_display_settings") {
-        return Promise.resolve({ brightness: 128, volume: 7 });
-      }
-      if (cmd === "device_performance") {
-        return Promise.resolve({ cpu_percent: 14.5, mem_total_mb: 3906, mem_avail_mb: 1953, temperature: 33 });
-      }
-      if (cmd === "storage_analysis") {
+      if (cmd === "device_info_snapshot") {
         return Promise.resolve({
-          total: "107G", free: "55G", used: "52G",
-          top_dirs: [
-            { name: "Android", bytes: 1288490188, human: "1.2G" },
-            { name: "Download", bytes: 361758720, human: "345M" },
-          ],
+          power: { battery_level: 80, charging: true, temperature: 30, storage_total: "107G", storage_free: "55G" },
+          display: { brightness: 128, volume: 7 },
+          performance: { cpu_percent: 14.5, mem_total_mb: 3906, mem_avail_mb: 1953, temperature: 33 },
+          storage: {
+            total: "107G", free: "55G", used: "52G",
+            top_dirs: [
+              { name: "Android", bytes: 1288490188, human: "1.2G" },
+              { name: "Download", bytes: 361758720, human: "345M" },
+            ],
+          },
         });
       }
       if (cmd === "list_device_files") return Promise.resolve([]);
@@ -1634,7 +1624,7 @@ describe("storage & file search (X10-169)", () => {
 
     expect(await screen.findByText("存储分析与文件搜索")).toBeInTheDocument();
     await waitFor(() => {
-      const call = invokeMock.mock.calls.find(([cmd]) => cmd === "storage_analysis");
+      const call = invokeMock.mock.calls.find(([cmd]) => cmd === "device_info_snapshot");
       expect(call?.[1]).toMatchObject({ serial: "phone" });
     });
     expect(await screen.findByText("1.2G")).toBeInTheDocument();
