@@ -345,6 +345,14 @@ trait AdbRuntime: Send + Sync {
     /// 真机定案：布局被切走/未启用「英语（美国）」时打字无效或字符全错）。
     /// 布局启用集合没有可靠的只读探测面，客户端不猜、只把页面带到用户面前。
     fn open_keyboard_layout_settings(&self, serial: &str) -> Result<(), std::io::Error>;
+    /// 在手机上打开一个已存在的文件（`am start VIEW`，固定 action，路径经白名单校验）。
+    ///
+    /// 用于「投屏演示」把演示文稿逐张显示到手机屏幕（镜像随之显示）。路径必须已由
+    /// 调用方净化（无空格/控制字符/设备端 shell 元字符），MIME 由扩展名白名单推导。
+    /// 默认实现直接成功——测试桩（FakeAdb / mock）不需要覆盖它。
+    fn open_phone_file(&self, _serial: &str, _path: &str, _mime: &str) -> Result<(), std::io::Error> {
+        Ok(())
+    }
     /// 关闭手机上的「无线调试」开关（`settings put global adb_wifi_enabled 0`）。
     /// 关闭后所有电脑的无线连接立即失效；等效于收回无线通道的访问权。
     fn disable_wireless_debugging(&self, serial: &str) -> Result<(), std::io::Error>;
@@ -585,9 +593,15 @@ struct SessionOptions {
     /// 系统行为，须如实告知而非绕过：（1）系统音频捕获要求 Android 11+，更老的
     /// 设备上 scrcpy 会**自动禁用音频**继续镜像（MirrorDock 不假装能转发）；
     /// （2）应用可以通过捕获策略退出（通话、部分受保护应用无声）。另外这里只
-    /// 转发系统播放声音（scrcpy `--audio-source` 默认 `output`），**不提供麦克风
-    /// 采集**——麦克风是更敏感的隐私面，MVP 不开放。
+    /// 转发系统播放声音（scrcpy `--audio-source` 默认 `output`）。
     audio: bool,
+    /// 采集**手机**麦克风（scrcpy `--audio-source=mic`，X10-186）。
+    ///
+    /// **默认关闭**（隐私红线，A1-05）：麦克风是敏感面，绝不默认开启，须在演示页
+    /// 显式打开。仅采集手机麦克风（对着手机说话），不采集电脑麦克风。仅在
+    /// `audio` 开启且非摄像头源时生效——摄像头源模式强制静音（不采集任何麦克风）。
+    #[serde(default)]
+    mic_audio: bool,
     /// 镜像窗口快捷键的修饰键（scrcpy `--shortcut-mod`）。
     ///
     /// `None` 表示沿用 scrcpy 默认（左 Alt 或 左 Super）。合法值限定为白名单：
@@ -664,6 +678,7 @@ impl Default for SessionOptions {
             record: false,
             clipboard_autosync: true,
             audio: true,
+            mic_audio: false,
             shortcut_mod: None,
             show_touches: false,
             keyboard_uhid: true,
@@ -723,6 +738,9 @@ impl SessionOptions {
         }
         if !self.audio {
             args.push("--no-audio".into());
+        } else if self.mic_audio && !self.camera_source {
+            // X10-186：采集手机麦克风。摄像头源模式不适用（下方分支强制静音）。
+            args.push("--audio-source=mic".into());
         }
         if let Some(modifier) = &self.shortcut_mod {
             // 白名单校验：不把任意值透传进 scrcpy 参数。
@@ -868,6 +886,9 @@ impl SessionOptions {
             args.push("--no-control".into());
             if !self.audio {
                 args.push("--no-audio".into());
+            } else if self.mic_audio {
+                // X10-186：录制也采集手机麦克风（与显示通道一致）。
+                args.push("--audio-source=mic".into());
             }
         }
         Ok(args)
@@ -1504,6 +1525,24 @@ impl AdbRuntime for SystemAdbRuntime {
         // `am start --display 7 -a ...` 后虚拟屏 topResumedActivity 变成
         // com.android.settings/.Settings$PhysicalKeyboardActivity，窗口全白。
         Self::run(&keyboard_settings_args(serial))
+    }
+
+    fn open_phone_file(&self, serial: &str, path: &str, mime: &str) -> Result<(), std::io::Error> {
+        // 固定 action + argv 形式（不经过设备端 shell 二次分词注入）。path 已由
+        // 调用方净化（无空格/控制字符/设备端 shell 元字符），URI 是单个安全 token。
+        Self::run(&[
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            &format!("file://{path}"),
+            "-t",
+            mime,
+        ])
     }
 
     fn disable_wireless_debugging(&self, serial: &str) -> Result<(), std::io::Error> {
@@ -5602,6 +5641,132 @@ fn push_to_phone_dir_with(
         .push_file(&serial, &local, &remote_dir)
         .map_err(|_| AppError::new("phone_push_failed", "文件没有传到手机上。", "请确认连接仍然有效、手机存储空间充足。"))?;
     Ok(TransferReceipt { path: format!("{remote_dir}/{file_name}"), file_name, bytes })
+}
+
+/// X10-187 投屏演示：净化「演示文稿」在手机端的文件名。
+///
+/// 设备端 shell 会对 `am start -d file://...` 重新分词，URI 里的空格/控制字符/元字符
+/// 会破坏或注入命令。这里做 fail-closed 净化：空白连串压缩为 `_`，非安全字符剔除；
+/// 结果必须非空且无任何危险字符，否则拒绝。返回可安全拼进 URI 的文件名。
+fn sanitize_slide_name(name: &str) -> Result<String, AppError> {
+    let mut out = String::new();
+    let mut last_space = false;
+    for ch in name.chars() {
+        if ch.is_whitespace() {
+            if !last_space {
+                out.push('_');
+            }
+            last_space = true;
+        } else if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+            out.push(ch);
+            last_space = false;
+        } else {
+            // 中文等非 ASCII 文件名：保留，它们是文件系统合法的安全字符（设备端
+            // shell 不把它们当分隔符）。控制/特殊符号一律剔除。
+            if !ch.is_control() {
+                out.push(ch);
+            }
+            last_space = false;
+        }
+    }
+    let trimmed = out.trim_matches('.').to_string();
+    // 只剩下划线/点的净化结果（如纯空格 → "_"）视同空名，拒绝。
+    let meaningful = trimmed.trim_matches(|c| c == '.' || c == '_');
+    if trimmed.is_empty() || meaningful.is_empty() || trimmed.len() > 128 {
+        return Err(AppError::new(
+            "slide_name_invalid",
+            "演示文件名称无效。",
+            "文件名不能为空或过长；请重命名后再投屏。",
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || ";&|`$(){}[]<>'\"/\\".contains(c))
+    {
+        return Err(AppError::new(
+            "slide_name_invalid",
+            "演示文件名称含危险字符。",
+            "请重命名为不含空格与特殊符号的名称后再投屏。",
+        ));
+    }
+    Ok(trimmed)
+}
+
+/// 演示文稿投屏时，本地文件扩展名 → MIME 类型（白名单，不透传任意值）。
+fn slide_mime(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else {
+        "image/*"
+    }
+}
+
+/// 投屏演示：把一张本地演示文稿推到手机公共存储并在手机上打开，镜像随之显示。
+///
+/// 目标目录固定为 `/sdcard/Pictures/MirrorDock演示`（进系统图库，便于查看器定位）。
+/// 文件名经 [`sanitize_slide_name`] 净化，规避设备端 shell 分词；URI 用 `file://`，
+/// 系统级 `am start VIEW` 对公共存储路径是标准行为。失败时如实报错，不伪装成功。
+#[tauri::command]
+fn present_slide_on_phone(
+    runtimes: State<AppRuntimes>,
+    log: State<DiagnosticsLog>,
+    serial: String,
+    local_path: String,
+) -> Result<TransferReceipt, AppError> {
+    let result = present_slide_on_phone_with(&runtimes, serial.clone(), local_path.clone());
+    log.record_outcome("slide_present", result.as_ref().err(), &[&serial]);
+    result
+}
+
+fn present_slide_on_phone_with(
+    runtimes: &AppRuntimes,
+    serial: String,
+    local_path: String,
+) -> Result<TransferReceipt, AppError> {
+    let serial = validate_serial(&serial)?;
+    if let Some(error) = device_readiness_error(device_lookup(runtimes, &serial)) {
+        return Err(error);
+    }
+    let local = PathBuf::from(&local_path);
+    let metadata = fs::metadata(&local).map_err(|_| transfer_local_invalid_error())?;
+    if !metadata.is_file() {
+        return Err(transfer_local_invalid_error());
+    }
+    let bytes = metadata.len();
+    let raw_name = local
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .ok_or_else(transfer_local_invalid_error)?;
+    let file_name = sanitize_slide_name(&raw_name)?;
+    let mime = slide_mime(&raw_name);
+    let remote_dir = validate_phone_path("/sdcard/Pictures/MirrorDock演示")?;
+    runtimes
+        .adb
+        .make_directory(&serial, &remote_dir)
+        .map_err(|_| AppError::new("slide_present_failed", "无法在手机上准备演示目录。", "请确认手机存储可用、连接仍然有效。"))?;
+    runtimes
+        .adb
+        .push_file(&serial, &local, &remote_dir)
+        .map_err(|_| AppError::new("slide_present_failed", "演示文件没有传到手机上。", "请确认连接仍然有效、手机存储空间充足。"))?;
+    // 推送到手机后系统可能尚未索引（MediaStore 未刷新），file:// URI 直接打开
+    // 不依赖索引，是投屏演示的可靠路径。
+    let remote_path = format!("{remote_dir}/{file_name}");
+    runtimes
+        .adb
+        .open_phone_file(&serial, &remote_path, mime)
+        .map_err(|_| AppError::new("slide_present_failed", "无法在手机上打开演示文件。", "请确认手机有能打开该类文件的查看器（图库 / PDF 阅读器）。"))?;
+    Ok(TransferReceipt { file_name, path: remote_path, bytes })
 }
 
 /// 把手机公共存储里的文件下载到本机「下载 / MirrorDock / 文件管理」。
@@ -11252,6 +11417,7 @@ pub fn run() {
             list_phone_dir,
             push_to_phone_dir,
             pull_from_phone_dir,
+            present_slide_on_phone,
             delete_phone_entry,
             mkdir_phone_dir,
             rename_phone_entry,
@@ -11775,6 +11941,18 @@ mod tests {
                 Err(std::io::Error::other("push failed"))
             } else {
                 Ok("1 file pushed".to_owned())
+            }
+        }
+
+        fn open_phone_file(&self, serial: &str, path: &str, mime: &str) -> Result<(), std::io::Error> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("open_phone_file {serial} {path} {mime}"));
+            if self.transfer_fails {
+                Err(std::io::Error::other("open failed"))
+            } else {
+                Ok(())
             }
         }
 
@@ -13231,6 +13409,7 @@ mod tests {
                 record: false,
                 clipboard_autosync: true,
                 audio: true,
+                mic_audio: false,
                 shortcut_mod: None,
                 show_touches: false,
                 keyboard_uhid: true,
@@ -15543,7 +15722,7 @@ mod tests {
     #[test]
     fn audio_forwarding_is_on_by_default_and_only_sends_the_disable_flag_when_turned_off() {
         // 默认不传任何音频参数：转发系统声音是 scrcpy 的默认行为（`--audio-source`
-        // 默认 `output`），MirrorDock 不画蛇添足；麦克风采集不在选项之内。
+        // 默认 `output`），MirrorDock 不画蛇添足；手机麦克风默认关闭（隐私红线）。
         let args = SessionOptions::default().arguments().unwrap();
         assert!(!args.iter().any(|argument| argument.contains("audio")));
 
@@ -15557,6 +15736,25 @@ mod tests {
         // 字段缺省时同样视为开启。
         let parsed: SessionOptions = serde_json::from_str(r#"{"rotation":0}"#).unwrap();
         assert!(parsed.audio);
+    }
+
+    #[test]
+    fn mic_audio_is_off_by_default_and_emits_audio_source_mic_only_when_enabled() {
+        // X10-186：默认关闭，不传 --audio-source（保持 scrcpy 默认 output）。
+        let args = SessionOptions::default().arguments().unwrap();
+        assert!(!args.iter().any(|argument| argument.contains("audio-source")));
+
+        // 开启后显式传 --audio-source=mic（采集手机麦克风）。
+        let on = SessionOptions {
+            mic_audio: true,
+            ..Default::default()
+        };
+        let args = on.arguments().unwrap();
+        assert!(args.contains(&"--audio-source=mic".into()));
+
+        // 字段缺省时同样视为关闭（隐私红线，不因遗漏序列化而默认开启）。
+        let parsed: SessionOptions = serde_json::from_str(r#"{"rotation":0}"#).unwrap();
+        assert!(!parsed.mic_audio);
     }
 
     #[test]
@@ -17300,6 +17498,101 @@ mod tests {
             "推送必须直达传输目录，实际调用：{calls:?}"
         );
 
+        let _ = fs::remove_dir_all(&local_dir);
+    }
+
+    // -- 投屏演示：演示文稿净化 + 推送到手机并打开 --
+
+    #[test]
+    fn sanitize_slide_name_squeezes_whitespace_and_keeps_safe_chars() {
+        // 空格连串 → 单下划线；中文保留；点/连字符保留。
+        assert_eq!(
+            sanitize_slide_name("产品  演示 第 1 页.png").unwrap(),
+            "产品_演示_第_1_页.png"
+        );
+        // 仅安全字符（中文/字母数字/点/连字符/下划线）→ 通过。
+        assert!(sanitize_slide_name("产品演示 第1页.png").is_ok());
+        // 危险字符（; | ` $ 等设备端 shell 元字符）→ 拒绝（fail-closed）。
+        assert!(sanitize_slide_name("a;b|c`d$e.png").is_err());
+        // 纯危险字符 / 空 → 拒绝。
+        assert!(sanitize_slide_name(";;;").is_err());
+        assert!(sanitize_slide_name("   ").is_err());
+        // 以点结尾的净化结果（如 "abc."）被去掉尾部点。
+        assert_eq!(sanitize_slide_name("abc..").unwrap(), "abc");
+    }
+
+    #[test]
+    fn slide_mime_is_derived_from_extension_whitelist() {
+        assert_eq!(slide_mime("a.PDF"), "application/pdf");
+        assert_eq!(slide_mime("a.png"), "image/png");
+        assert_eq!(slide_mime("a.jpg"), "image/jpeg");
+        assert_eq!(slide_mime("a.jpeg"), "image/jpeg");
+        assert_eq!(slide_mime("a.gif"), "image/gif");
+        assert_eq!(slide_mime("a.webp"), "image/webp");
+        assert_eq!(slide_mime("a.unknown"), "image/*");
+    }
+
+    #[test]
+    fn present_slide_pushes_sanitized_name_then_opens_on_phone() {
+        let local_dir = scratch_dir("present-slide-src");
+        fs::create_dir_all(&local_dir).unwrap();
+        // 本地文件名带空格与中文：手机端必须被净化为无空格名（规避设备端 shell 分词）。
+        let local = local_dir.join("演示 页面 1.png");
+        fs::write(&local, b"\x89PNG fake bytes").unwrap();
+
+        let adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
+        let calls = Arc::clone(&adb.calls);
+        let runtimes = screenshot_runtimes(adb);
+
+        let receipt = present_slide_on_phone_with(
+            &runtimes,
+            "phone".into(),
+            local.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+
+        assert_eq!(receipt.file_name, "演示_页面_1.png", "空格必须净化为下划线");
+        assert_eq!(
+            receipt.path,
+            "/sdcard/Pictures/MirrorDock演示/演示_页面_1.png"
+        );
+        assert_eq!(receipt.bytes, b"\x89PNG fake bytes".len() as u64);
+
+        let calls = calls.lock().unwrap().clone();
+        assert!(
+            calls.contains(&format!(
+                "mkdir phone /sdcard/Pictures/MirrorDock演示"
+            )),
+            "必须先确保演示目录存在，实际调用：{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|call| call.starts_with(&format!(
+                "push phone {} /sdcard/Pictures/MirrorDock演示",
+                local.to_string_lossy()
+            ))),
+            "必须把演示文件推到手机，实际调用：{calls:?}"
+        );
+        assert!(
+            calls.contains(&"open_phone_file phone /sdcard/Pictures/MirrorDock演示/演示_页面_1.png image/png".into()),
+            "推送后必须用 VIEW 打开（镜像随之显示），实际调用：{calls:?}"
+        );
+
+        let _ = fs::remove_dir_all(&local_dir);
+    }
+
+    #[test]
+    fn present_slide_rejects_unsafe_or_missing_local_path() {
+        let local_dir = scratch_dir("present-slide-missing");
+        fs::create_dir_all(&local_dir).unwrap();
+        let adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
+        let runtimes = screenshot_runtimes(adb);
+        let err = present_slide_on_phone_with(
+            &runtimes,
+            "phone".into(),
+            local_dir.join("不存在.png").to_string_lossy().into_owned(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "transfer_local_missing");
         let _ = fs::remove_dir_all(&local_dir);
     }
 

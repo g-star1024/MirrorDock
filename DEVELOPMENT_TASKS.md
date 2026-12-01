@@ -1910,3 +1910,21 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **③ 缩略图并发池**：`GALLERY_PREVIEW_CONCURRENCY` 4 → 6（首屏缩略图更快，adb pull 不饱和）。
 - **验证**：`pnpm vitest run` 161/161；`pnpm build` exit 0；mock Tauri 走查：相册宫格视图（无重复列表 + 宫格/列表切换 + hint「媒体库 0.0s·首图 0.0s」+ 0字节「无法预览」占位）、列表视图（表格 + 列表高亮 + 长文件名无溢出）、设备信息页（设备控制卡「已读取 0.0s」+ 存储卡「读取中…」）、console `[perf] list_gallery_media 0ms (32 条)`；**0 console 错误**（截图 `walk-album-grid.png`/`walk-album-list.png`/`walk-info-perf.png`）。
 - **状态**：✅ 已随 **v0.4.54-beta** 发版（Release `464460516`，34 assets 全齐，latest.json=0.4.54，四平台 url+signature 齐全，四平台 version-check 全 OK）。CI run `46603427700` success。
+
+## X10-186 手机麦克风采集（投屏演示增强 · 阶段1-①）（2026-12-01 傍晚，用户拍板）
+- **范围**：用户拍板「开发投屏演示增强（激光笔/白板/演示文稿/多屏/麦克风）+ 镜像窗口触摸板手势」；方案确认「麦克风=**手机**麦克风、接受 overlay 路径、按阶段1→2→3」。本项为阶段1-①。
+- **实现**：`SessionOptions` 加 `mic_audio: bool`（**默认 false，隐私红线**，A1-05 承诺不变）；`arguments()` 组装 `--audio-source=mic`（仅当 `audio && !camera_source`，摄像头源强制静音）；`record_arguments()` 录制通道同样支持；前端 `SessionOptions` 类型 + sanitize + defaultOptions 加 `mic_audio`；演示页动作区加「开启/关闭手机麦克风采集」开关（开启时强制 `audio=true`，摄像头源下禁用）；kb-demo 与侧栏演示边界说明同步更新（不再称"麦克风不采集"，如实改为"采集的是手机麦克风，默认关闭"）。
+- **隐私**：默认关闭 + 显式开启；只采手机麦克风，不采电脑麦克风；不入日志。
+- **验证**：`cargo test` **278/278**（+1 新 `mic_audio_is_off_by_default_and_emits_audio_source_mic_only_when_enabled`）；`cargo clippy` 干净；`pnpm vitest run` 161/161（readOptions 回填断言补 mic_audio）；`pnpm build` exit 0；Playwright 走查演示页（动作区含「开启手机麦克风采集」、切换无报错、**0 console 错误**）。**真机验证**：待用户真机确认（手机端麦克风能否采集，scrcpy `--audio-source=mic` 需设备支持）。
+- **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）。
+
+## X10-187 演示文稿管理（投屏演示增强 · 阶段1-②）（2026-12-01 傍晚，用户拍板）
+- **范围**：演示页「演示文稿」卡——本机演示文件（图片/PDF）列表管理 + 「投屏到手机」逐张展示（推到手机并打开，镜像随之显示，真正服务投屏演示）。
+- **实现（后端）**：新增 `present_slide_on_phone` 命令——净化文件名（`sanitize_slide_name`：空白连串→`_`、危险字符剔除、全空拒绝，**fail-closed 规避设备端 shell 分词**）+ MIME 白名单（`slide_mime`）+ 推到 `/sdcard/Pictures/MirrorDock演示` + `am start VIEW file://...`（`open_phone_file` trait 方法，固定 action + argv 形式）；invoke_handler 注册。
+- **实现（前端）**：`DeckSlide` 类型 + `readDeckSlides`/`writeDeckSlides`/`isDeckSlidePath`（localStorage，只存本地路径不上传）；演示页「演示文稿」卡（添加多选/移除/上移/下移/预览 openPath/投屏到手机）；`.notice.ok/.bad`、`.cell-name/.cell-actions` CSS；kb-demo、侧栏演示边界说明同步。
+- **验证**：`cargo test` **278/278**（+4 新：`sanitize_slide_name_squeezes_whitespace_and_keeps_safe_chars`、`slide_mime_is_derived_from_extension_whitelist`、`present_slide_pushes_sanitized_name_then_opens_on_phone`、`present_slide_rejects_unsafe_or_missing_local_path`）；`cargo clippy` 干净；`pnpm vitest run` 161/161（`switches_i4_style_function_views_and_keeps_unimplemented_capabilities_honest` 断言更新：演示文稿/麦克风已实现、激光笔/白板/多屏仍"仍在规划"）；`pnpm build` exit 0；Playwright 走查演示页（演示文稿卡「添加文件」+空态、麦克风开关、侧栏边界如实，**0 console 错误**；走查踩坑补 mock `update_session_options`）。**真机验证**：待用户真机（`am start VIEW` 打开图片/PDF 是否成功，`file://` URI 需设备查看器支持）。
+- **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）。
+
+## X10-188 多屏排版（投屏演示增强 · 阶段1-③，延后到阶段2）（2026-12-01 傍晚）
+- **架构判定**：镜像是 **scrcpy 原生窗口**（非 Tauri 窗口），Tauri 只能管理自己的窗口——「排列各镜像窗口」必须走 **OS 级窗口定位**（macOS `CGWindowList` 等），与阶段2 overlay 叠加层**共用同一套窗口定位机制**。为避免重复造轮子，本项延后到阶段2（窗口定位基础设施就绪后实现 2×N 网格排列）。**真机验收**。
+- **状态**：延后（阶段2），未勾选。

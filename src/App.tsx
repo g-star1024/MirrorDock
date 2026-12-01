@@ -255,7 +255,7 @@ export type DeviceLockReport = {
   explanation: string;
   recovery: string;
 };
-type SessionOptions = { quality: "smooth" | "balanced" | "sharp"; fullscreen: boolean; always_on_top: boolean; rotation: number; keep_awake: boolean; record: boolean; clipboard_autosync: boolean; audio: boolean; shortcut_mod: string | null; show_touches: boolean; keyboard_uhid: boolean; read_only: boolean; max_fps: number | null; desktop_mode: boolean; desktop_app: string | null; camera_source: boolean };
+type SessionOptions = { quality: "smooth" | "balanced" | "sharp"; fullscreen: boolean; always_on_top: boolean; rotation: number; keep_awake: boolean; record: boolean; clipboard_autosync: boolean; audio: boolean; mic_audio: boolean; shortcut_mod: string | null; show_touches: boolean; keyboard_uhid: boolean; read_only: boolean; max_fps: number | null; desktop_mode: boolean; desktop_app: string | null; camera_source: boolean };
 // 镜像窗口形态由启动参数决定，运行中无法改写：后端「应用新设置」= 结束旧窗口 + 按新设置重开。
 type SessionUpdate = { applied: boolean; note: string | null; session: MirrorSession };
 // 最近一次会话的录制文件。active 表示此刻进程是否仍在写这个文件。
@@ -422,7 +422,34 @@ const GALLERY_PLACEHOLDER_SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#eef2f7"/><text x="320" y="236" text-anchor="middle" font-size="18" fill="#8a94a6">无法预览</text><text x="320" y="266" text-anchor="middle" font-size="14" fill="#a6afbd">文件可能为空或已损坏</text></svg>'
   );
 
-const defaultOptions: SessionOptions = { quality: "balanced", fullscreen: false, always_on_top: false, rotation: 0, keep_awake: true, record: false, clipboard_autosync: true, audio: true, shortcut_mod: null, show_touches: false, keyboard_uhid: true, read_only: false, max_fps: null, desktop_mode: false, desktop_app: null, camera_source: false };
+const defaultOptions: SessionOptions = { quality: "balanced", fullscreen: false, always_on_top: false, rotation: 0, keep_awake: true, record: false, clipboard_autosync: true, audio: true, mic_audio: false, shortcut_mod: null, show_touches: false, keyboard_uhid: true, read_only: false, max_fps: null, desktop_mode: false, desktop_app: null, camera_source: false };
+
+// X10-187 投屏演示文稿：本机演示文件（图片/PDF）列表，只存本地路径，不上传。
+export type DeckSlide = { path: string; name: string };
+const DECK_STORAGE_KEY = "mirrordock.deckSlides";
+const DECK_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf"];
+
+export function readDeckSlides(): DeckSlide[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(DECK_STORAGE_KEY) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter((item): item is DeckSlide => Boolean(item && typeof item.path === "string" && typeof item.name === "string"))
+      .slice(0, 200);
+  } catch {
+    return [];
+  }
+}
+
+export function writeDeckSlides(slides: DeckSlide[]): void {
+  try { localStorage.setItem(DECK_STORAGE_KEY, JSON.stringify(slides)); } catch { /* 存储失败不阻断演示 */ }
+}
+
+/** 扩展名是否属于演示文稿白名单（图片/PDF）。 */
+export function isDeckSlidePath(path: string): boolean {
+  const ext = path.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase() ?? "";
+  return DECK_EXTENSIONS.includes(ext);
+}
 export function readOptions(): SessionOptions {
   try {
     const value = JSON.parse(localStorage.getItem("mirrordock.sessionOptions") ?? "null");
@@ -438,6 +465,7 @@ export function readOptions(): SessionOptions {
         record: typeof value.record === "boolean" ? value.record : false,
         clipboard_autosync: typeof value.clipboard_autosync === "boolean" ? value.clipboard_autosync : true,
         audio: typeof value.audio === "boolean" ? value.audio : true,
+        mic_audio: typeof value.mic_audio === "boolean" ? value.mic_audio : false,
         shortcut_mod: ["lctrl", "rctrl", "lalt", "ralt", "lsuper", "rsuper"].includes(value.shortcut_mod) ? value.shortcut_mod : null,
         show_touches: typeof value.show_touches === "boolean" ? value.show_touches : false,
         keyboard_uhid: typeof value.keyboard_uhid === "boolean" ? value.keyboard_uhid : true,
@@ -1302,6 +1330,11 @@ function App() {
   const [replayRunning, setReplayRunning] = useState(false);
   const [replayNotice, setReplayNotice] = useState<string | null>(null);
   const [replayError, setReplayError] = useState<string | null>(null);
+  // X10-187 投屏演示文稿：本机演示文件列表（图片/PDF），只存本地路径，不上传。
+  const [deckSlides, setDeckSlides] = useState<DeckSlide[]>(() => readDeckSlides());
+  const [deckPresenting, setDeckPresenting] = useState<string | null>(null);
+  const [deckNotice, setDeckNotice] = useState<string | null>(null);
+  const [deckError, setDeckError] = useState<string | null>(null);
   const replayCancelRef = useRef(false);
   // X10-131 定时录制计划：计划存本机 localStorage；运行日志只在内存展示。
   // 触发前提与应用运行一致——不做后台拉起，不绕过设备授权；到点时设备需
@@ -3455,6 +3488,75 @@ function App() {
     writeReplays(next);
   }
 
+  // -- X10-187 投屏演示文稿 --
+
+  function persistDeck(next: DeckSlide[]) {
+    setDeckSlides(next);
+    writeDeckSlides(next);
+  }
+
+  async function addDeckSlides() {
+    setDeckNotice(null);
+    setDeckError(null);
+    let picked: string | string[] | null;
+    try {
+      picked = await openFilePicker({
+        multiple: true,
+        title: "选择演示文件（图片或 PDF，可多选）",
+        filters: [{ name: "演示文件", extensions: DECK_EXTENSIONS }],
+      });
+    } catch (error) {
+      setDeckError(errorMessage(error, "无法打开文件选择器。"));
+      return;
+    }
+    const paths = Array.isArray(picked) ? picked.filter((path) => path.length > 0) : [];
+    if (paths.length === 0) return;
+    const existing = new Set(deckSlides.map((slide) => slide.path));
+    const fresh = paths
+      .filter((path) => !existing.has(path) && isDeckSlidePath(path))
+      .map((path) => ({ path, name: path.split(/[\\/]/).pop() ?? path }));
+    const skipped = paths.length - fresh.length;
+    persistDeck([...deckSlides, ...fresh]);
+    setDeckNotice(fresh.length > 0 ? `已加入 ${fresh.length} 张${skipped > 0 ? `（${skipped} 张已存在或类型不支持）` : ""}` : "未加入新文件（已在列表或类型不支持）");
+  }
+
+  function removeDeckSlide(index: number) {
+    persistDeck(deckSlides.filter((_, i) => i !== index));
+  }
+
+  function moveDeckSlide(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= deckSlides.length) return;
+    const next = [...deckSlides];
+    [next[index], next[target]] = [next[target], next[index]];
+    persistDeck(next);
+  }
+
+  function previewDeckSlide(slide: DeckSlide) {
+    void openPath(slide.path).catch((error) => {
+      setDeckError(errorMessage(error, "无法打开预览。"));
+    });
+  }
+
+  async function presentDeckSlide(slide: DeckSlide) {
+    setDeckNotice(null);
+    setDeckError(null);
+    const serial = transferDeviceSerial ?? readySerial ?? sessionSerial;
+    if (!serial) {
+      setDeckError("请先连接并授权一台手机再投屏。");
+      return;
+    }
+    setDeckPresenting(slide.path);
+    try {
+      const receipt = await invoke<{ file_name: string; path: string; bytes: number }>("present_slide_on_phone", { serial, localPath: slide.path });
+      setDeckNotice(`已投屏到手机：${receipt.file_name}（镜像窗口应已显示）`);
+    } catch (error) {
+      setDeckError(errorMessage(error, "投屏失败。"));
+    } finally {
+      setDeckPresenting(null);
+    }
+  }
+
   // X10-140 回放脚本导出 / 导入：与映射方案同一套文件读写与校验策略。
   async function exportReplays() {
     setReplayError(null);
@@ -4934,8 +5036,57 @@ function App() {
               { label: "开始演示", primary: true, onClick: () => readyDevice ? void startMirroring(readyDevice.serial) : openView("connect"), disabled: isLaunching || !scrcpyReady },
               { label: "结束演示", onClick: () => void stopMirroring(), disabled: isStopping || activeSessionCount === 0, danger: true },
               { label: options.desktop_mode ? "关闭桌面模式" : "开启桌面模式", onClick: () => void applyOptionsUpdate({ ...options, desktop_mode: !options.desktop_mode }), disabled: applyingOptions },
+              // X10-186：手机麦克风采集，隐私默认关 + 显式开启；开启时强制保留系统声音转发（audio=true）。
+              { label: options.mic_audio ? "关闭手机麦克风采集" : "开启手机麦克风采集", onClick: () => void applyOptionsUpdate({ ...options, mic_audio: !options.mic_audio, audio: options.mic_audio ? options.audio : true }), disabled: applyingOptions || options.camera_source },
               { label: "查看演示指南", onClick: () => { setExpandedKbIds(new Set(["kb-demo"])); openView("help"); } },
             ],
+          },
+          // X10-187 演示文稿管理：本机演示文件列表 + 「投屏到手机」逐张展示。
+          {
+            kind: "custom",
+            children: (
+              <section className="card">
+                <div className="card-head">
+                  <h3 className="card-title">演示文稿</h3>
+                  <span className="badge neutral">{deckSlides.length} 张</span>
+                  <span className="spacer" />
+                  <button type="button" className="btn btn-ghost" onClick={() => void addDeckSlides()}>添加文件</button>
+                </div>
+                <div className="card-body">
+                  <p className="hint">把演示用的图片 / PDF 加入列表；投屏时点「投屏到手机」，文件会被推到手机并在手机上打开，镜像窗口随之显示（再点一下「开始演示」即可全屏投到投影仪）。列表只保存在本机。</p>
+                  {deckNotice && <p className="notice ok">{deckNotice}</p>}
+                  {deckError && <p className="notice bad">{deckError}</p>}
+                  {deckSlides.length === 0 ? (
+                    <div className="empty hint"><p>还没有演示文件；点「添加文件」选择图片或 PDF。</p></div>
+                  ) : (
+                    <div className="table-wrap" role="region" aria-label="演示文稿" tabIndex={0}>
+                      <table className="table">
+                        <thead>
+                          <tr><th>#</th><th>文件</th><th>操作</th></tr>
+                        </thead>
+                        <tbody>
+                          {deckSlides.map((slide, index) => (
+                            <tr key={`${slide.path}-${index}`}>
+                              <td className="muted">{index + 1}</td>
+                              <td className="cell-name" title={slide.name}>{slide.name}</td>
+                              <td className="cell-actions">
+                                <button type="button" className="btn-ghost" onClick={() => previewDeckSlide(slide)}>预览</button>
+                                <button type="button" className="btn-ghost" disabled={deckPresenting === slide.path} onClick={() => void presentDeckSlide(slide)}>
+                                  {deckPresenting === slide.path ? "投屏中…" : "投屏到手机"}
+                                </button>
+                                <button type="button" className="btn-ghost" disabled={index === 0} onClick={() => moveDeckSlide(index, -1)} aria-label={`上移 ${slide.name}`}>↑</button>
+                                <button type="button" className="btn-ghost" disabled={index === deckSlides.length - 1} onClick={() => moveDeckSlide(index, 1)} aria-label={`下移 ${slide.name}`}>↓</button>
+                                <button type="button" className="btn-ghost danger" onClick={() => removeDeckSlide(index)}>移除</button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </section>
+            ),
           },
           // X10-159：静态说明移入帮助中心知识库（kb-demo）。
         ];
@@ -7775,7 +7926,7 @@ function App() {
           {view === "present" && (
             <section className="ctx-block">
               <h3>演示边界</h3>
-              <p className="ctx-note">画面全屏投到外部显示器；激光笔 / 白板标注、演示文稿管理尚未实现，不伪装。</p>
+              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏。激光笔 / 白板标注、多屏排版仍在规划（见演示指南），不伪装。</p>
             </section>
           )}
         </aside>

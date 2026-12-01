@@ -1426,6 +1426,16 @@ ol.wireless-steps.steps > li.step-line { font-size: 13px; }
 .details-block details.card > summary.card-head { cursor: pointer; }
 .details-block details.card > summary.card-head::-webkit-details-marker { display: none; }
 
+/* X10-187 演示文稿卡：操作结果提示 + 文件名省略 + 操作列 */
+.notice.ok { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--success-soft, rgba(46, 164, 79, 0.12)); color: var(--success, #2ea44f); font-size: 12px; line-height: 1.5; }
+.notice.bad { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: 12px; line-height: 1.5; }
+.cell-name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell-actions { white-space: nowrap; }
+.cell-actions .btn-ghost { margin-right: 6px; }
+.cell-actions .btn-ghost:last-child { margin-right: 0; }
+.muted { color: var(--muted); }
+
+
 /* ==================== X10-152：重构预览 v3.0「安静诊断台」采纳（对齐 mirrordock-rebuild-preview.html） ====================
    保真手法：只追加视觉类与 token 覆盖，不改 state/事件/文案/条件分支；设置中心零丢项。
    主题色板按预览逐套覆盖（客户端 a-e 键与预览 mist/midnight/porcelain/ember/frost 同名映射：

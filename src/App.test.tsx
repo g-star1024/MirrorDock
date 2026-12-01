@@ -372,6 +372,7 @@ describe("readOptions", () => {
       record: false,
       clipboard_autosync: true,
       audio: true,
+      mic_audio: false,
       shortcut_mod: null,
       show_touches: false,
       keyboard_uhid: true,
@@ -440,6 +441,7 @@ describe("composeOptionsWithDesktop", () => {
     record: false,
     clipboard_autosync: true,
     audio: true,
+    mic_audio: false,
     shortcut_mod: null,
     show_touches: false,
     keyboard_uhid: true,
@@ -633,7 +635,9 @@ describe("App rendering", () => {
     fireEvent.click(within(sidebar).getByRole("button", { name: "投屏演示" }));
     // X10-132：投屏演示升级为就绪检查 + 一键演示；X10-142 对齐预览 HTML 卡头文案「就绪检查」。
     expect(await screen.findByRole("heading", { name: "就绪检查" })).toBeInTheDocument();
-    expect(screen.getAllByText(/尚未实现/).length).toBeGreaterThan(0);
+    // X10-186/187：麦克风采集 + 演示文稿管理已实现；仍诚实地标注激光笔/白板/多屏排版在规划。
+    expect(screen.getByText("演示文稿")).toBeInTheDocument();
+    expect(screen.getByText(/激光笔 \/ 白板标注、多屏排版仍在规划/)).toBeInTheDocument();
     expect(screen.getAllByText(/未连接手机/).length).toBeGreaterThan(0);
 
     // X10-161：相册升级为 MediaStore 全机媒体库（图片 + 视频）。
