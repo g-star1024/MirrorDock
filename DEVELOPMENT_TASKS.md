@@ -1973,3 +1973,10 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：vitest **181/181**（+1：wheel down/up 方向转发）；build exit 0；Playwright 走查 overlay laser：`mouse.wheel(±120)` → mock 捕获 `inject_device_swipe {x1:540,y1:840,x2:540,y2:1560,250}` 与反向（=dw/2、dh*0.35/0.65 正确），**0 console 错误**。
 - **真机验收**：滚动手势在设备上的滚动速度/幅度是否自然（250ms、0.3 屏高）——待用户真机，如实标注。
 - **状态**：代码落地 main 本地，**未发版**；**真机未验**。双指捏合**如实不提供**（adb 单点限制），未留假入口。
+
+## X10-194 Windows/Linux 窗口定位（投屏演示增强 · 阶段3，三平台齐备）（2026-12-01 深夜）
+- **范围**：把窗口定位基础设施从「仅 macOS」扩到三平台——Windows user32 `EnumWindows`/`GetWindowRect`/`GetWindowTextW`/`GetWindowThreadProcessId`/`IsWindowVisible` 枚举 + `SetWindowPos`（HWND_TOP，NOSIZE/NOZORDER/NOACTIVATE）移动；Linux `xdotool` 命令行（search --onlyvisible --name '' → 逐窗口 getwindowpid/getwindowgeometry --shell/getwindowname + `windowmove`），未安装或失败 fail-closed 返回空/明确提示。`arrange_mirror_windows` 的 cfg(not(macos)) 分支从「返回不支持 note」改为真实网格排列。
+- **验证纪律（v0.4.7 元教训的跨平台版）**：发现本地 cargo 是 **Homebrew 版**（`/usr/local/bin/cargo`，看不到 rustup 装的 target；且 PATH 里 Homebrew rustc 抢先）——改用 `~/.rustup/toolchains/stable-*/bin/cargo` + PATH 覆盖拿到真实编译器原文。全工程交叉 check 因 **ring 的 C 代码无 MSVC 交叉 C 编译器**不可行 → 用 **隔离 scratch crate**（/tmp/xcheck，`#[path]` 直接挂 window_locate.rs + windows-sys/serde）对两个 target 各做 `cargo check`：**x86_64-pc-windows-msvc 与 x86_64-unknown-linux-gnu 均 0 错误**（Win32 unsafe 回调/指针往返全过类型检查）。Linux 解析纯函数 4 项单测由 CI 的 ubuntu verify job 真跑（296/296 预期）。macOS 本机 cargo test 292/292、clippy 干净、vitest 181/181、build exit 0。
+- **依赖**：windows-sys 0.59 仅 Windows target（与 tauri 间接依赖同版本，只扩 Win32_Foundation + Win32_UI_WindowsAndMessaging 两个 feature，Cargo.lock +1 行）。
+- **真实状态**：Windows `window_id` 无稳定等价物如实置 0（过滤走 owner_pid）；Linux 坐标为 X11 逻辑坐标、Wayland 仅 XWayland；**运行时行为（枚举到的窗口几何、移动是否生效）需 Windows/Linux 真机**，验收清单新增 C3。前端三处文案同步为三平台实况（macOS 辅助功能 / Windows 免配 / Linux xdotool）。
+- **状态**：代码落地 main 本地，**未发版**；**Windows/Linux 真机未验**（CI 四平台构建会真编译）。

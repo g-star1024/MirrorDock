@@ -11518,10 +11518,11 @@ struct ArrangeResult {
 
 /// 把屏幕上的镜像窗口按 2×N 网格重新排列（多屏排版）。
 ///
-/// 实际移动走 macOS `System Events`（osascript），**需要「辅助功能」权限**：
-/// 系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock。未授权时返回明确
-/// 引导。Windows / Linux 平台暂不支持（返回 note）。网格布局是纯函数
-/// （`window_locate::grid_positions`，已单测），移动动作属真机验证面。
+/// macOS 走 `System Events`（osascript），**需要「辅助功能」权限**：系统设置 →
+/// 隐私与安全性 → 辅助功能 → 勾选 MirrorDock。Windows 走 `SetWindowPos`；Linux
+/// 走 `xdotool windowmove`（需安装 xdotool，Wayland 仅 XWayland 窗口有效）。
+/// 网格布局是纯函数（`window_locate::grid_positions`，已单测），实际移动属
+/// 各平台真机验证面。
 #[tauri::command]
 fn arrange_mirror_windows(store: State<SessionStore>) -> Result<ArrangeResult, AppError> {
     let pairs = running_session_pids(&store);
@@ -11532,20 +11533,33 @@ fn arrange_mirror_windows(store: State<SessionStore>) -> Result<ArrangeResult, A
             note: Some("当前没有正在运行的镜像窗口。".to_owned()),
         });
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux"
+    ))]
     {
         let Some(work) = window_locate::primary_display_bounds() else {
+            let hint = if cfg!(target_os = "linux") {
+                "无法读取显示器尺寸：Linux 需要安装 xdotool（如 sudo apt install xdotool）。"
+            } else {
+                "无法读取主显示器尺寸，暂不能排列。"
+            };
             return Ok(ArrangeResult {
                 moved: 0,
                 total: pairs.len(),
-                note: Some("无法读取主显示器尺寸，暂不能排列。".to_owned()),
+                note: Some(hint.to_owned()),
             });
         };
         let positions = window_locate::grid_positions(pairs.len(), work, 24.0);
         let mut moved = 0usize;
         let mut first_error: Option<String> = None;
         for ((_, pid), (x, y)) in pairs.iter().zip(positions.iter()) {
-            match move_window_to(*pid, *x, *y) {
+            #[cfg(target_os = "macos")]
+            let result = move_window_to(*pid, *x, *y);
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let result = window_locate::move_window_to(*pid, *x, *y);
+            match result {
                 Ok(()) => moved += 1,
                 Err(message) => {
                     if first_error.is_none() {
@@ -11560,12 +11574,16 @@ fn arrange_mirror_windows(store: State<SessionStore>) -> Result<ArrangeResult, A
             note: first_error,
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux"
+    )))]
     {
         Ok(ArrangeResult {
             moved: 0,
             total: pairs.len(),
-            note: Some("多屏排版目前仅支持 macOS。".to_owned()),
+            note: Some("多屏排版暂不支持当前平台。".to_owned()),
         })
     }
 }

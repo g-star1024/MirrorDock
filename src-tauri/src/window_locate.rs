@@ -8,15 +8,21 @@
 //!  - 计算多窗口网格布局（多屏排版）；
 //!  - 把 overlay 局部坐标映射到设备像素坐标（白板/激光笔注入）。
 //!
-//! **平台策略**：macOS 优先（用户主力平台，core-graphics 原生实现）；Windows
-//! （`EnumWindows`/`GetWindowRect`）与 Linux（`xdotool`）留作后续，本模块在
-//! 非 macOS 上返回空列表并如实标注——overlay/多屏在那些平台暂不可用，前端据此
-//! 显示「本平台暂不支持」。
+//! **平台策略**（X10-194 三平台齐备，行为验证面各不相同）：
+//! - **macOS**：`CGWindowListCopyWindowInfo` 原生实现（已在本机真实枚举验证）；
+//!   移动窗口走 `System Events`（osascript，需「辅助功能」权限，lib.rs）。
+//! - **Windows**：user32 `EnumWindows`/`GetWindowRect`/`SetWindowPos`（windows-sys
+//!   0.59，类型检查已本地 `cargo check --target x86_64-pc-windows-msvc` 验证；
+//!   **运行时行为需 Windows 真机**）。坐标为物理像素（DPI-aware 进程）；进程名
+//!   不额外拉取（过滤只按 PID，owner_name 留空）。
+//! - **Linux**：`xdotool` 命令行（运行时依赖，未安装则 fail-closed 返回空 +
+//!   排版给明确提示；Wayland 下 xdotool 仅对 XWayland 窗口有效，如实标注）。
+//!   输出解析是纯函数（CI 的 ubuntu job 真跑单测）。
 //!
-//! **真实状态原则**：overlay 几何跟踪、窗口移动（AX 定位）、坐标注入均需真机
-//! 验证（沙箱无法合成键击、无法验证原生窗口叠加），交付时如实标注「待用户真机
-//! 验收」，不伪造 ✅。这里交付的是**可在本机自动化验证的纯逻辑**（网格布局、
-//! 坐标映射、PID 过滤）与**可编译的 macOS 枚举实现**。
+//! **真实状态原则**：overlay 几何跟踪、窗口移动、坐标注入均需各平台真机
+//! 验证，交付时如实标注「待真机验收」，不伪造 ✅。这里交付的是**可在本机
+//! 自动化验证的纯逻辑**（网格布局、坐标映射、PID 过滤、xdotool 输出解析）与
+//! **可编译的三平台枚举实现**。
 
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +49,8 @@ impl Rect {
 /// OS 层枚举到的一个窗口。
 #[derive(Debug, Clone, Serialize)]
 pub struct OsWindow {
-    /// CoreGraphics 窗口 id（macOS）；其它平台为 0。
+    /// macOS 为 CGWindowNumber；Linux 为 xdotool 窗口 id；Windows 无稳定等价物
+    /// （定位/过滤走 owner_pid + bounds），如实置 0。
     pub window_id: u32,
     /// 拥有该窗口的进程 PID。
     pub owner_pid: u32,
@@ -55,22 +62,28 @@ pub struct OsWindow {
 
 /// 枚举当前屏幕上所有窗口。
 ///
-/// macOS 用 `CGWindowListCopyWindowInfo`；其它平台返回空（未实现，如实标注）。
+/// macOS 用 `CGWindowListCopyWindowInfo`；Windows 用 `EnumWindows`（仅可见窗口）；
+/// Linux 用 `xdotool`（未安装返回空，fail-closed）。
 pub fn list_all_windows() -> Vec<OsWindow> {
     #[cfg(target_os = "macos")]
     {
         imp::list_all_windows()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        imp::list_all_windows()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         Vec::new()
     }
 }
 
-/// 主显示器工作区（逻辑坐标）。非 macOS 返回 `None`。
+/// 主显示器工作区（逻辑坐标）。无法读取时返回 `None`。
 ///
 /// 用于多屏排版的网格基准（把镜像窗口排进主屏可见区）。macOS 用
-/// `CGDisplay::main().bounds()`；其它平台暂不提供（返回 `None`，如实标注）。
+/// `CGDisplay::main().bounds()`；Windows 用 `GetSystemMetrics(SM_CXSCREEN)`；
+/// Linux 用 `xdotool getdisplaygeometry`。
 pub fn primary_display_bounds() -> Option<Rect> {
     #[cfg(target_os = "macos")]
     {
@@ -83,10 +96,23 @@ pub fn primary_display_bounds() -> Option<Rect> {
             bounds.size.height,
         ))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        imp::primary_display_bounds()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         None
     }
+}
+
+/// 把某进程的第一个可见窗口移到 `(x, y)`（多屏排版；保持窗口尺寸不变）。
+///
+/// macOS 在 lib.rs 走 osascript（需「辅助功能」权限）；Windows 走 `SetWindowPos`；
+/// Linux 走 `xdotool windowmove`。失败返回面向用户的原因。
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn move_window_to(pid: u32, x: f64, y: f64) -> Result<(), String> {
+    imp::move_window_to(pid, x, y)
 }
 
 /// 从窗口列表里筛出「拥有者是运行中镜像进程」的窗口。
@@ -272,6 +298,282 @@ mod imp {
             });
         }
         out
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod imp {
+    use super::{OsWindow, Rect};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, SetWindowPos, HWND_TOP, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER,
+    };
+
+    /// `EnumWindows` 收集到的一个窗口（Win32 原始数据，`hwnd` 以 isize 存放便于
+    /// 在回调外持有——HWND 是指针，isize↔指针往返有损，但窗口句柄在枚举期间稳定）。
+    struct RawWindow {
+        hwnd: isize,
+        pid: u32,
+        title: String,
+        rect: RECT,
+    }
+
+    /// `EnumWindows` 回调：把**可见**窗口的 PID / 标题 / 外接矩形收进 ctx。
+    ///
+    /// # SAFETY
+    /// `lparam` 必须是 `&mut Vec<RawWindow>` 的裸指针：`EnumWindows` 是同步枚举，
+    /// 回调期间该 Vec 一直存活在调用方栈上；回调内不重入窗口系统。
+    unsafe extern "system" fn collect_windows(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let windows = &mut *(lparam as *mut Vec<RawWindow>);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return 1;
+        }
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        let title = if len > 0 {
+            String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
+        } else {
+            String::new()
+        };
+        windows.push(RawWindow {
+            hwnd: hwnd as isize,
+            pid,
+            title,
+            rect,
+        });
+        1
+    }
+
+    fn enumerate() -> Vec<RawWindow> {
+        let mut windows: Vec<RawWindow> = Vec::new();
+        // SAFETY: 见 collect_windows 文档。
+        unsafe { EnumWindows(Some(collect_windows), &mut windows as *mut _ as LPARAM) };
+        windows
+    }
+
+    pub(super) fn list_all_windows() -> Vec<OsWindow> {
+        enumerate()
+            .into_iter()
+            .map(|raw| OsWindow {
+                // Win32 没有与 CGWindowNumber 等价的稳定 id；定位/过滤走
+                // owner_pid + bounds，window_id 如实置 0（注释与结构体文档一致）。
+                window_id: 0,
+                owner_pid: raw.pid,
+                // 不额外 OpenProcess 拉进程名：过滤只按 PID，减少权限面与编译面。
+                owner_name: String::new(),
+                title: raw.title,
+                bounds: Rect::new(
+                    raw.rect.left as f64,
+                    raw.rect.top as f64,
+                    (raw.rect.right - raw.rect.left) as f64,
+                    (raw.rect.bottom - raw.rect.top) as f64,
+                ),
+                on_screen: true,
+            })
+            .collect()
+    }
+
+    pub(super) fn primary_display_bounds() -> Option<Rect> {
+        // SAFETY: GetSystemMetrics 无失败路径；主屏宽高不可能为 0。
+        let cx = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+        let cy = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        if cx <= 0 || cy <= 0 {
+            return None;
+        }
+        Some(Rect::new(0.0, 0.0, cx as f64, cy as f64))
+    }
+
+    pub(super) fn move_window_to(pid: u32, x: f64, y: f64) -> Result<(), String> {
+        let target = enumerate()
+            .into_iter()
+            .find(|raw| raw.pid == pid)
+            .ok_or_else(|| "未找到该进程的可见窗口（可能已退出或最小化）。".to_owned())?;
+        let hwnd = target.hwnd as HWND;
+        // SAFETY: hwnd 是枚举期拿到的实时句柄；SetWindowPos 只改位置不改大小。
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                x.round() as i32,
+                y.round() as i32,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        if ok == 0 {
+            return Err("系统拒绝了窗口移动（SetWindowPos 失败）。".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{OsWindow, Rect};
+    use std::process::Command;
+
+    /// 运行 `xdotool` 子命令；未安装或非零退出返回 `None`（fail-closed，
+    /// 调用方得到空列表/`None` 边界，前端如实显示「无窗口/不可排列」）。
+    fn xdotool(args: &[&str]) -> Option<String> {
+        let output = Command::new("xdotool").args(args).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        String::from_utf8(output.stdout).ok()
+    }
+
+    /// 解析 `xdotool getwindowgeometry --shell` 输出为 `Rect`。
+    ///
+    /// 输出形如 `WINDOW=94371845\nX=100\nY=200\nWIDTH=400\nHEIGHT=800\nSCREEN=0`。
+    /// 纯函数，便于单测（CI 的 ubuntu job 真跑）。
+    fn parse_geometry_shell(output: &str) -> Option<Rect> {
+        let mut x = None;
+        let mut y = None;
+        let mut w = None;
+        let mut h = None;
+        for line in output.lines() {
+            let line = line.trim();
+            let mut parts = line.splitn(2, '=');
+            let key = parts.next()?.trim();
+            let value = parts.next()?.trim().parse::<i64>().ok();
+            match key {
+                "X" => x = value,
+                "Y" => y = value,
+                "WIDTH" => w = value,
+                "HEIGHT" => h = value,
+                _ => {}
+            }
+        }
+        Some(Rect::new(
+            x? as f64,
+            y? as f64,
+            w? as f64,
+            h? as f64,
+        ))
+    }
+
+    /// 解析 `xdotool getdisplaygeometry` 输出（`"1920 1080"`）。纯函数，便于单测。
+    fn parse_display_geometry(output: &str) -> Option<Rect> {
+        let mut numbers = output.trim().split_whitespace();
+        let w = numbers.next()?.parse::<i64>().ok()?;
+        let h = numbers.next()?.parse::<i64>().ok()?;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        Some(Rect::new(0.0, 0.0, w as f64, h as f64))
+    }
+
+    /// 逐窗口调用 `getwindowpid`（无批量接口；窗口量级为数十个，可接受）。
+    pub(super) fn list_all_windows() -> Vec<OsWindow> {
+        // --name '' 是匹配任意名字的空正则，即「所有可见窗口」。
+        let Some(list) = xdotool(&["search", "--onlyvisible", "--name", ""]) else {
+            return Vec::new();
+        };
+        let mut windows = Vec::new();
+        for line in list.lines() {
+            let Ok(id) = line.trim().parse::<u32>() else {
+                continue;
+            };
+            let id_s = id.to_string();
+            // pid 取不到（如纯 X 桌面窗口）则跳过：过滤按 PID，取不到永远匹配不上。
+            let Some(pid_out) = xdotool(&["getwindowpid", &id_s]) else {
+                continue;
+            };
+            let Ok(pid) = pid_out.trim().parse::<u32>() else {
+                continue;
+            };
+            if pid == 0 {
+                continue;
+            }
+            let Some(geo_out) = xdotool(&["getwindowgeometry", "--shell", &id_s]) else {
+                continue;
+            };
+            let Some(bounds) = parse_geometry_shell(&geo_out) else {
+                continue;
+            };
+            let title = xdotool(&["getwindowname", &id_s]).unwrap_or_default();
+            windows.push(OsWindow {
+                window_id: id,
+                owner_pid: pid,
+                owner_name: String::new(),
+                title: title.trim().to_owned(),
+                bounds,
+                on_screen: true,
+            });
+        }
+        windows
+    }
+
+    pub(super) fn primary_display_bounds() -> Option<Rect> {
+        parse_display_geometry(&xdotool(&["getdisplaygeometry"])?)
+    }
+
+    pub(super) fn move_window_to(pid: u32, x: f64, y: f64) -> Result<(), String> {
+        let target = list_all_windows()
+            .into_iter()
+            .find(|w| w.owner_pid == pid)
+            .ok_or_else(|| "未找到该进程的可见窗口（可能已退出，或未安装 xdotool）。".to_owned())?;
+        let ok = xdotool(&[
+            "windowmove",
+            &target.window_id.to_string(),
+            &(x.round() as i64).to_string(),
+            &(y.round() as i64).to_string(),
+        ]);
+        if ok.is_none() {
+            return Err("xdotool windowmove 失败（确认已安装 xdotool 且会话为 X11）。".to_owned());
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn parse_geometry_shell_reads_all_fields() {
+            let out = "WINDOW=94371845\nX=100\nY=200\nWIDTH=400\nHEIGHT=800\nSCREEN=0\n";
+            let rect = parse_geometry_shell(out).expect("应解析出几何");
+            assert_eq!(rect.x, 100.0);
+            assert_eq!(rect.y, 200.0);
+            assert_eq!(rect.width, 400.0);
+            assert_eq!(rect.height, 800.0);
+        }
+
+        #[test]
+        fn parse_geometry_shell_missing_field_is_none() {
+            assert!(parse_geometry_shell("WINDOW=1\nX=5\nY=6\nWIDTH=7\n").is_none());
+            assert!(parse_geometry_shell("garbage").is_none());
+        }
+
+        #[test]
+        fn parse_display_geometry_w_h() {
+            let rect = parse_display_geometry("1920 1080").expect("应解析出主屏");
+            assert_eq!(rect.x, 0.0);
+            assert_eq!(rect.y, 0.0);
+            assert_eq!(rect.width, 1920.0);
+            assert_eq!(rect.height, 1080.0);
+        }
+
+        #[test]
+        fn parse_display_geometry_rejects_degenerate() {
+            assert!(parse_display_geometry("0 0").is_none());
+            assert!(parse_display_geometry("").is_none());
+            assert!(parse_display_geometry("1920").is_none());
+        }
     }
 }
 

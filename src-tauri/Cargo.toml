@@ -79,3 +79,8 @@ strip = true
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25"
 core-foundation = "0.10"
+
+# X10-194：Windows 窗口定位（EnumWindows/GetWindowRect/SetWindowPos）。
+# 版本对齐 tauri 已间接依赖的 windows-sys 0.59（只扩 feature，不引新版本）。
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

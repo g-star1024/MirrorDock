@@ -5264,7 +5264,7 @@ function App() {
                   <span className="spacer" />
                 </div>
                 <div className="card-body">
-                  <p className="hint">激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。叠加层与窗口定位需要 macOS「辅助功能」权限（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock）。</p>
+                  <p className="hint">激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空（「注入」开关默认关闭，开启后笔画以触摸轨迹同步到手机）；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。窗口移动权限：macOS 需「辅助功能」（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock）；Windows 无需额外权限；Linux 需安装 xdotool（Wayland 下仅对 XWayland 窗口有效）。</p>
                   {overlayNotice && <p className="notice ok">{overlayNotice}</p>}
                   {overlayError && <p className="notice bad">{overlayError}</p>}
                   {arrangeMessage && !overlayError && <p className="hint">最近一次排列：{arrangeMessage}</p>}
@@ -8116,7 +8116,7 @@ function App() {
           {view === "present" && (
             <section className="ctx-block">
               <h3>演示边界</h3>
-              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。叠加层与窗口定位在 macOS 上需要「辅助功能」权限（见演示指南），不伪装。</p>
+              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。窗口移动：macOS 需「辅助功能」权限，Linux 需 xdotool，Windows 无需额外配置（见演示指南），不伪装。</p>
             </section>
           )}
         </aside>

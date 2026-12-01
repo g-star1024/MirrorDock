@@ -2446,6 +2446,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "tokio-rustls",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
