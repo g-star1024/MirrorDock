@@ -1,23 +1,23 @@
 {
-  "version": "0.4.51",
-  "notes": "## 修复\n\n### 相册缩略图文件名重叠 / 溢出（X10-179）\n\n**现象**：相册缩略图下方的长文件名（如 `Screenshot_2026-...png`）完整单行显示、无省略号，横向溢出并覆盖到相邻单元格的文件名，视觉上「全部覆盖在一起」。\n\n**根因**：缩略图名是 `<span>`，其裁切（`overflow:hidden + text-overflow:ellipsis`）依赖父级 `<button>` 的 `display:flex` 把它块级化；而 `<button>` 的 flex 在 **WebKit**（macOS 客户端内嵌 WKWebView）存在已知布局问题——flex 失效时 `<span>` 退化为 `inline`。`overflow:hidden`/`text-overflow:ellipsis` **只对块级元素生效**，而 `white-space:nowrap` 对 inline 仍生效，于是长名**单行不换行、横向溢出**。Chromium 能正确块级化 flex 子项，因此该问题只在 macOS 客户端出现，浏览器端复现不出来。\n\n**修复**：给承载文件名裁切的 `<span>` 补 `display:block` 兜底，不再依赖父级 flex 块级化；并全站扫描修复 5 处同构隐患（同为 `<span>` + nowrap + 裁切三件套但缺 `display:block`）——`phone-search-name`、`phone-search-path`、`nav-label`、`storage-dir-name`、`side-foot .hint-line`。",
-  "pub_date": "2026-11-30T07:49:24Z",
+  "version": "0.4.52",
+  "notes": "## 性能与体验\n\n### 设备信息页 9 个 adb 子进程 → 1 个（X10-181）\n\n**现象**：进入「设备信息」页会卡顿一下。实测发现前端同时发出 4 条命令，底层实际是 **9 个 adb 子进程并发**压向手机（`dumpsys battery` 读 2 遍、`df` 读 2 遍、`du`/`top` 偏重），是开页卡顿的并发主因。\n\n**优化**：新增后端命令 `device_info_snapshot`，用**一次** `adb shell` 复合只读脚本（`printf` 节标记 + 末尾 `; true`，任一分命令失败只让该节为空、不拖垮整页）读齐电池/存储、亮度/音量、性能、存储分析；`parse_info_snapshot` 复用现有解析器。前端进「设备信息」页由 4 条并发命令降到 **1 条**，刷新按钮统一为「刷新」。\n\n### 加载骨架屏与健壮性兜底（X10-180）\n\n- 设备信息页性能/存储指标加载态接入 `Skeleton` shimmer，读取代替突兀空白。\n- 健壮性兜底：`.toFixed` 守卫放宽（`!== null` → `!= null`），避免后端返回 `null` 时渲染崩溃。\n\n## 界面与交互\n\n### 存储分析环形图（X10-180）\n\n存储分析由原横向占用条升级为 **SVG 环形图**：8 段封顶、超出循环取色、固定中间调保证浅/深主题可读，中心显示已用摘要，右侧图例列出顶层目录占用。\n\n### 文件管理列表 / 宫格切换（X10-180）\n\n文件管理支持**列表 / 宫格双视图**：分段控件切换，宫格瓦片（文件夹/文件）带图标与操作，视图选择持久化到 localStorage。\n\n### 亮度 / 音量自定义滑条（X10-181）\n\n亮度/音量由浏览器「原始」`range` 升级为自定义 `DeviceSlider`：保留原生 range 的键盘/无障碍行为，自定义圆角胶囊轨道 + accent 填充段 + 白底描边圆形滑块（悬停/按下缩放 + 聚焦环）+ 亮度（太阳）/音量（喇叭）图标 + 右侧百分比。\n\n### 相册网格对齐预览 140px（X10-182）\n\n相册缩略图网格由 `minmax(96px,1fr)` + 10px 间距升级为 **`minmax(140px,1fr)` + 12px 间距**，与预览 `.album-grid` 一致；缩略图/视频占位由固定高度改为 **`aspect-ratio:1` 方形**。保持客户端真实模型（MediaStore 媒体库 + 类型筛选 + 搜索 + 灯箱 + 取回）。\n\n### 交互细节打磨（X10-182）\n\n- 相册缩略图：悬停轻抬 + accent 投影 + accent 边框、按下收缩、聚焦环、平滑过渡。\n- 按钮、类型筛选 chip、普通 chip：聚焦环 + 按下微缩放 + 过渡补全。",
+  "pub_date": "2026-12-01T03:55:18Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTlNWHNXa2VOUHdZM21aNjNkNW9BL1BweklXVFQ1dHdwM1hTUFd2eDF5Y29IZER1OEVVRW9Ub3dXRlNObGMzQWR4ZCt4K0ZzMFdwWFJCNE4xY1RScXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0NDcyCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUxCkRHYVVvNHNiV0JNS2UvZDhKaklxYnQxa0J4UW5ZcXRHOWxHWXFuRWRLTEI5Q1hVQVhONjhIaDNsTXhnd095c2w5MGZPSkc5SU9qTGlrNUJ3S0lmZUJRPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTFCeHBPaTlmWTE5Sm4zcFZQZ1dXZktyc0huS0p6VXltTTRTUEd0KzAvRFI3ZDBTWmNzbmhtYjZCcVJJcStNRTdKRXBQWmRxWUtmbXZVMmkyT1RndndJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk3MTM3CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUyCnUwcHJURzVVOWE1cHozeTdQZ3JPZXpVY09PMHQvUE8xQTJ5eGRxT1pwdGVLSXVqcFBJVHRrM0dzTGFSaXRmaUc0MzZreExLMUY1QThXNzdFNVdkQUR3PT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.52-beta/MirrorDock_0.4.52_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXlhWXFoRUtpUG1QYTFZQkM5TW9FTzhpWWoxampNL0x5N2JMc0xYZWxsY2sxcHYyYUNETVlWTThIWnJzck55S0ZrLzVIbXRhVVJEV05EYUdLNjhlbGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0OTEzCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUxCkN3aU9OVWJIU0pIU2FwTzM5N3JuZldVZVBMWktkL2ZlT1pVbnVoTDFYdGVwV3Y1OXFSVlZUeXpPU1VVc3RRQ1ZlcWhhRnp4M1BvUHAwSFE5NUhEZkRRPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXhheHppVVNxZStrT2dzQ080bEZhZkVWYlp2WkN0TGtVK2Y5V3JPT2pFU0tSeGd5Q0J3QU54b1dHQ1JWc0VWWmpBU3B4UEEwSGxkWEdFcFpIUnUyYUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk3MjQ1CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjUyClE4RklxblJEeVQwOUZkeXVNbTd0OFhVZXEyRmlicnU1QWJzOU5IQUw3M0F4dlBQNEJ1QzFkOFJYRTlqVFBUN3c4YThKMlpCOXFQY2pyWHcxaXpTN0FnPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.52-beta/MirrorDock_0.4.52_x64.app.tar.gz"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTNwUFpSQkdodDd6bUUrRVord3B3Nk85S0xVN3JJclBWTERFVnlNRjl1Y1FQZ2NXK2lJZXpPcE5xSVZmYlRtcE45bmR2MmZDNnFYd1ZRQ0pTWjVKR0FVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0NzY1CWZpbGU6TWlycm9yRG9ja18wLjQuNTFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNTEKeUkrTFlpaW40dGVoOGduV0FZcGlmWHpoMUdCeVBhR294WUdCN29Qams3VnB6eTcxakRuZERLejN0bFM0My9kWXZmU0YrWGdtdGZUeFg5d1lmYzd0QUE9PQo=",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaStpbnl6WnlrZitnc0diLzlBNmdPMkEvUjU0L1dFdktOSnVqdFNETHF0SUdSNGZValhRREJqMkUyR09vNHd0UFdKbHYyWFU0WHdRNmQyM2VzV0owWGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk3MjQ2CWZpbGU6TWlycm9yRG9ja18wLjQuNTJfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNTIKck0wTVdkbFVCVlIyVE5YaER2bkRsS0xxMnBJSC8rd1RhcC9CdS85aFVoQy9yUjhqNUE0WElKOGU2VSt3MW8vSlFwdHBaY3VXQUNQSVF4b0c5dldKQ1E9PQo=",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.52-beta/MirrorDock_0.4.52_amd64.AppImage"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTE2KzFhY2NNek9qZ1hwTUtURVBVRlpJMFgvcmJjdnRLWXFNcDljTVM3KzdVZFhNQ0FhRUdZbXVZdUxBVDJUdWpSOGRTU1V6WTZtT3d4NlRoSnYzdkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDI0ODY3CWZpbGU6TWlycm9yRG9ja18wLjQuNTFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC41MQovNlNvS1F3N3h6UVdNSG5YVjh3WlpjSHRReXpKdytnRWdOOFNaVTRXVjVuQzNrNE85czM4dkxPVmpVeEc4SzRLTWEzY3pYb2xqMWtWMWJIemtpdkFDdz09Cg==",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.51-beta/MirrorDock_0.4.51_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaThBSlMwUmduQ1RQSiszbjhiaDV3Vk01UHdwMUsyRXlldXk5c09yam5aZ3RSZmM2SWpxSjRQUUlxR0tIMzBUS3hWeFQwc3duS0djVEFmaWVnZklLUlFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk3MjY4CWZpbGU6TWlycm9yRG9ja18wLjQuNTJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC41MgpTbE14cDh0NXhZQmdLcXBVUS9tVVhLMml0WHM4Qmg0bVhBb2NCRm1zckhuSTV1TzY4ZUlQRXFoU3BVMnJzc3duZlU3NHpEQmVick9YMndZZHNNL3FDQT09Cg==",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.52-beta/MirrorDock_0.4.52_x64-setup.exe"
     }
   }
 }
