@@ -94,6 +94,26 @@ function OverlayRoot() {
     }
   };
 
+  // 滚轮转发：overlay 激活时拦截滚轮，转成设备滚动（屏幕中轴单指 swipe）。
+  // 向下滚 = 手指从上往下滑（内容上移）；双指捏合 adb 无法注入，如实不提供。
+  const scroll = (direction: "up" | "down") => {
+    if (!config.serial) return;
+    const dw = config.deviceSize?.width ?? 0;
+    const dh = config.deviceSize?.height ?? 0;
+    if (dw <= 0 || dh <= 0) return;
+    const hasTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (hasTauri) {
+      void invoke("inject_device_swipe", {
+        serial: config.serial,
+        x1: Math.round(dw / 2),
+        y1: Math.round(direction === "down" ? dh * 0.35 : dh * 0.65),
+        x2: Math.round(dw / 2),
+        y2: Math.round(direction === "down" ? dh * 0.65 : dh * 0.35),
+        durationMs: 250,
+      }).catch(() => undefined);
+    }
+  };
+
   return (
     <OverlayApp
       mode={config.mode}
@@ -102,6 +122,7 @@ function OverlayRoot() {
       onExit={exit}
       onTap={tap}
       onStroke={stroke}
+      onScroll={scroll}
     />
   );
 }

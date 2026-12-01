@@ -126,4 +126,15 @@ describe("OverlayApp whiteboard mode", () => {
     expect(points[0]).toEqual({ x: 540, y: 1200 });
     expect(points[points.length - 1]).toEqual({ x: 1080, y: 2400 });
   });
+
+  it("forwards wheel to onScroll with direction (touchpad scroll relay)", () => {
+    const onScroll = vi.fn();
+    render(<OverlayApp mode="laser" size={size} deviceSize={deviceSize} onExit={vi.fn()} onScroll={onScroll} />);
+    const canvas = screen.getByTestId("overlay-canvas");
+    fireEvent.wheel(canvas, { deltaY: 120 });
+    fireEvent.wheel(canvas, { deltaY: -120 });
+    expect(onScroll).toHaveBeenCalledTimes(2);
+    expect(onScroll).toHaveBeenNthCalledWith(1, "down");
+    expect(onScroll).toHaveBeenNthCalledWith(2, "up");
+  });
 });

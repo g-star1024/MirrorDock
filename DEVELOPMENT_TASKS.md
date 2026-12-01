@@ -1966,3 +1966,10 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：`cargo test` **292/292**（+`stroke_injection_decimates_segments_and_rejects_bad_input`：抽稀/段数上限/空·单点/越界/非法时长）；clippy 干净；vitest **180/180**（+2：默认不注入、开启后映射正确 540/1200→1080/2400）；build exit 0；Playwright 走查 overlay whiteboard：开启「注入」画一笔 → mock 捕获 `inject_device_stroke` **6 点、首点 {135,400}（=100/800×1080, 100/600×2400 映射正确）、durationMs 1689**，0 console 错误（截图 walk-phase2-inject.png，「注入」按钮高亮 + 笔画渲染 + 提示含「注入」）。
 - **真机验收**：注入轨迹在设备屏幕上的**实际呈现**（逐段 swipe 的连续性/平滑度、慢笔画是否有断触）——沙箱只能验证调用链与坐标映射，**待用户真机**，如实标注。
 - **状态**：代码落地 main 本地，**未发版**；**真机未验**（注入链路已验，设备端呈现未验）。
+
+## X10-193 overlay 滚轮转发（投屏演示增强 · 阶段3-⑦ 务实版）（2026-12-01 深夜）
+- **架构判定**：**双指捏合缩放 adb `input` 无法注入**——`input tap/swipe` 只有单点协议，多点触控需 `sendevent`（设备相关、脆弱）或接管 scrcpy 控制通道（socket 协议解析，大工程，列为后续）。但**滚轮滚动有务实路径**：scrcpy 原生窗口滚轮转发天然工作，唯一缺口是 **overlay 激活时滚轮被 overlay 拦截**——本项把这个缺口补上：overlay 把 wheel 转成设备单指滚动。
+- **实现（前端）**：`OverlayApp` 加 `onScroll` 回调 + SVG `onWheel`（deltaY>0 → down，否则 up；React onWheel 是 passive listener，`preventDefault` 无效且 overlay 窗口无滚动内容、无需阻止默认——去掉避免 console 报错）；`main.tsx` `scroll()` → `inject_device_swipe`（屏幕中轴 x=dw/2，down：dh*0.35→dh*0.65，up 反向，250ms——单指 swipe 模拟滚动）；提示文字更新（激光/白板均标注「滚轮滚动手机屏幕」）。
+- **验证**：vitest **181/181**（+1：wheel down/up 方向转发）；build exit 0；Playwright 走查 overlay laser：`mouse.wheel(±120)` → mock 捕获 `inject_device_swipe {x1:540,y1:840,x2:540,y2:1560,250}` 与反向（=dw/2、dh*0.35/0.65 正确），**0 console 错误**。
+- **真机验收**：滚动手势在设备上的滚动速度/幅度是否自然（250ms、0.3 屏高）——待用户真机，如实标注。
+- **状态**：代码落地 main 本地，**未发版**；**真机未验**。双指捏合**如实不提供**（adb 单点限制），未留假入口。

@@ -35,6 +35,8 @@ interface OverlayAppProps {
   onTap?: (devicePoint: Point) => void;
   /** 白板模式下，一笔画完时把笔画点映射到设备坐标后转发（注入轨迹）。 */
   onStroke?: (devicePoints: Point[]) => void;
+  /** 滚轮转发（overlay 激活时滚轮被拦截，转成设备滚动；方向 up/down）。 */
+  onScroll?: (direction: "up" | "down") => void;
 }
 
 const TOOLS: { id: Tool; label: string; title: string }[] = [
@@ -47,7 +49,7 @@ const TOOLS: { id: Tool; label: string; title: string }[] = [
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#007aff", "#af52de", "#ffffff"];
 const SIZES = [2, 4, 8];
 
-export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke }: OverlayAppProps) {
+export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke, onScroll }: OverlayAppProps) {
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState(COLORS[0]);
   const [strokeSize, setStrokeSize] = useState(4);
@@ -115,6 +117,18 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke }: 
     setDraft(null);
   }, [tool, color, strokeSize]);
 
+  // 滚轮转发：overlay 激活时滚轮被本层拦截，转成设备滚动（单指 swipe 模拟）。
+  // 双指捏合缩放 adb input 无法注入（单点限制），如实不提供（见台账 X10-193）。
+  // 注：React onWheel 是 passive listener，preventDefault 无效；overlay 窗口
+  // 本身无滚动内容，无需阻止默认行为。
+  const wheelScroll = useCallback(
+    (event: React.WheelEvent) => {
+      if (!onScroll) return;
+      onScroll(event.deltaY > 0 ? "down" : "up");
+    },
+    [onScroll],
+  );
+
   const undo = () => setStrokes((prev) => popStroke(prev));
   const clear = () => setStrokes([]);
   const hasStrokes = strokes.length > 0;
@@ -131,6 +145,7 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke }: 
         onPointerMove={movePointer}
         onPointerUp={endStroke}
         onPointerLeave={() => setCursor(null)}
+        onWheel={wheelScroll}
         data-testid="overlay-canvas"
       >
         {strokes.map((stroke) => (
@@ -222,8 +237,8 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke }: 
       </div>
       <div className="overlay-hint">
         {mode === "laser"
-          ? "激光笔：移动显示指示点；点击将转发到手机（仅指示）。"
-          : "白板：按住拖动画笔；切换笔型/颜色/粗细；「注入」开启后每画完一笔同步到手机屏幕；↩ 撤销 · ⌫ 清空。"}
+          ? "激光笔：移动显示指示点；点击将转发到手机；滚轮滚动手机屏幕。"
+          : "白板：按住拖动画笔；滚轮滚动手机屏幕；「注入」开启后每画完一笔同步到手机屏幕；↩ 撤销 · ⌫ 清空。"}
       </div>
     </div>
   );
