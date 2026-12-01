@@ -2424,6 +2424,8 @@ dependencies = [
 name = "mirrordock"
 version = "0.4.54"
 dependencies = [
+ "core-foundation 0.10.1",
+ "core-graphics",
  "ed25519-dalek",
  "getrandom 0.2.17",
  "libc",

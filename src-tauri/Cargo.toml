@@ -20,7 +20,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # tray-icon：菜单栏/托盘图标（关闭按钮=最小化、菜单栏快捷功能、macOS 隐藏 Dock）。
 # protocol-asset：X10-162 相册缩略图/灯箱只读取应用缓存里的本地媒体文件。
-tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 # 全局快捷键（B-快捷键）：镜像窗口获得焦点时主窗口收不到键盘事件，只有系统级
@@ -71,3 +71,11 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# 阶段2 overlay/多屏排版（X10-189，macOS 优先）：OS 级窗口定位。
+# 仅 macOS：CGWindowListCopyWindowInfo 枚举窗口几何，供透明 overlay 叠加层
+# 对齐 scrcpy 镜像窗口。core-graphics 由 tauri(wry) 间接依赖，此处显式声明
+# 以直接使用其 window 模块；core-foundation 用于读取 CFDictionary 里的键值。
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.25"
+core-foundation = "0.10"

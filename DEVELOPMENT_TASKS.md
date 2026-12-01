@@ -1926,5 +1926,35 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）。
 
 ## X10-188 多屏排版（投屏演示增强 · 阶段1-③，延后到阶段2）（2026-12-01 傍晚）
-- **架构判定**：镜像是 **scrcpy 原生窗口**（非 Tauri 窗口），Tauri 只能管理自己的窗口——「排列各镜像窗口」必须走 **OS 级窗口定位**（macOS `CGWindowList` 等），与阶段2 overlay 叠加层**共用同一套窗口定位机制**。为避免重复造轮子，本项延后到阶段2（窗口定位基础设施就绪后实现 2×N 网格排列）。**真机验收**。
-- **状态**：延后（阶段2），未勾选。
+- **架构判定**：镜像是 **scrcpy 原生窗口**（非 Tauri 窗口），Tauri 只能管理自己的窗口——「排列各镜像窗口」必须走 **OS 级窗口定位**（macOS `CGWindowList` 等），与阶段2 overlay 叠加层**共用同一套窗口定位机制**。为避免重复造轮子，本项延后到阶段2（窗口定位基础设施就绪后实现 2×N 网格排列）。
+- **实现（阶段2，X10-189 基础设施之上，2026-12-01 夜间）**：`arrange_mirror_windows` 命令——收集运行中会话的 scrcpy 子进程 PID → `window_locate::grid_positions(count, 主屏, 24)` 计算 2×N 网格 → macOS 经 `osascript`（System Events，按进程 unix id 定位）把每个窗口移到目标位置；无会话/平台不支持/缺辅助功能权限时返回结构化 note。演示页「全部排列」按钮 + `arrangeMirrorWindows()` 前端。
+- **验证**：`cargo test` 290/290（+`build_move_window_script_targets_pid_with_rounded_coords`、`grid_positions_fit_within_work_area_for_many_windows`、`arrange_with_no_sessions_reports_no_windows`）；`cargo clippy` 干净；`pnpm vitest run` 178/178；`pnpm build` exit 0；Playwright 走查演示页（「全部排列」按钮渲染，**0 console 错误**）。
+- **真机验收**：窗口移动经 macOS System Events 需**辅助功能权限**（系统设置→隐私与安全性→辅助功能→勾选 MirrorDock），沙箱无法合成键击、无法验证原生窗口移动——**待用户真机**，交付时如实标注不勾 ✅。Windows/Linux 平台暂不支持（返回 note）。
+- **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）；**真机未验**。
+
+## X10-189 窗口定位基础设施 + 透明置顶 overlay 叠加层（投屏演示增强 · 阶段2）（2026-12-01 夜间）
+- **范围**：OS 级窗口定位（macOS 优先）+ 透明置顶 overlay 窗口。这是阶段2（激光笔/白板/多屏）与阶段3（白板注入）的**公共地基**。
+- **实现（后端）**：
+  - `src-tauri/src/window_locate.rs` 新模块：`Rect`、`OsWindow`（window_id/owner_pid/owner_name/title/bounds/on_screen）、`list_all_windows()`（**macOS `CGWindowListCopyWindowInfo`**，`CFDictionary<*const c_void,*const c_void>` 未定型读取绕开 `ToVoid`/`ConcreteCFType` 未实现）、`filter_owned_windows`（按 PID）、`grid_positions`（2×N 网格纯函数）、`map_local_to_device`（overlay 局部→设备像素，规范参考）、`primary_display_bounds`（`CGDisplay::main().bounds()`）。
+  - `MirrorProcess` trait 加 `pid()`（默认 `None`，`SystemMirrorProcess` 返回 `child.id()`）；`device_display_resolution` 命令（`wm size` → `parse_wm_size`，读不到 `Ok(None)` 不猜）。
+  - Tauri 命令：`list_mirror_windows`（会话 PID→窗口过滤）、`get_mirror_window_geometry`（单会话几何，overlay 轮询用）、`open_mirror_overlay`（透明+无边框+置顶+跳过任务栏 Tauri 窗口，加载 `overlay.html?kind=...`，默认点击穿透）、`update_mirror_overlay_bounds`、`close_mirror_overlay`、`set_mirror_overlay_click_through`。
+  - `tauri.conf.json` 加 `app.macOSPrivateApi: true`（macOS 透明窗口必需）；`Cargo.toml` tauri 加 `macos-private-api` feature + `[target.'cfg(target_os="macos")'.dependencies]` core-graphics 0.25 / core-foundation 0.10。
+- **实现（前端）**：`src/overlay/` 模块——`drawModel.ts`（纯模型：坐标映射/笔画/几何，可单测）、`OverlayApp.tsx`（纯组件：激光点跟随、白板画笔、工具条）、`main.tsx`（Tauri 胶水：监听 `overlay-geometry`/`overlay-device-size` 事件、退出 close、点击 tap 注入）、`overlay.css`；`overlay.html` 多入口（vite rollupOptions.input）。
+- **隐私红线**：激光笔/白板仅本机演示指示，不上传；坐标注入只经既有 `inject_device_tap`（adb，固定 argv）；不写屏幕帧/输入到日志。
+- **验证**：`cargo test` **290/290**（+8 `window_locate` 单测：网格布局/边界/PID 过滤/坐标映射/退化；+`parse_wm_size`）；`cargo clippy` 干净；`pnpm vitest run` **178/178**（+`drawModel` 10、`OverlayApp` 7：激光跟随/点击映射/笔画/撤销/清空/矩形/退出）；`pnpm build` exit 0（dist 含 `overlay.html`）；Playwright 走查：演示页「演示增强」卡（激光笔/白板/全部排列按钮）+ overlay 页（白板工具条/颜色/粗细/撤销/清空/退出 + 激光提示 + 透明背景）均 **0 console 错误**、0 横向溢出。
+- **真机验收**：overlay 叠加层与 scrcpy 窗口的**几何对齐精度**、点击穿透、坐标注入、窗口移动（辅助功能权限）——沙箱无法验证原生窗口叠加/合成键击，**待用户真机**，如实标注不勾 ✅。
+- **状态**：代码落地 main 本地，**未发版**；**真机未验**。
+
+## X10-190 激光笔（投屏演示增强 · 阶段2-⑤）（2026-12-01 夜间）
+- **范围**：镜像窗口 overlay 光标跟随指示点（演示指示，默认不注入点击；点击可转发为设备 tap）。
+- **实现**：复用 X10-189 overlay——`OverlayApp` laser 模式：光标跟随圆点（外圈 25% 透明度 + 实心点）、颜色/粗细控制、点击转发 `inject_device_tap`（需设备分辨率，读不到退化为「仅指示」并如实提示）；演示页「激光笔」按钮切换 + 状态徽章 + 关闭叠加层。
+- **验证**：vitest `OverlayApp laser mode`（激光点跟随、点击映射到设备像素、退出按钮）；Playwright overlay.html laser 页 0 错误；演示页按钮渲染。
+- **真机验收**：overlay 对齐精度 + 点击转发（设备分辨率映射）——待用户真机，如实标注。
+- **状态**：代码落地 main 本地，**未发版**；**真机未验**。
+
+## X10-191 白板标注（投屏演示增强 · 阶段2-⑥，overlay 视觉层）（2026-12-01 夜间）
+- **范围**：overlay 画笔（自由绘制/直线/箭头/矩形/圆）+ 颜色/粗细 + 撤销/清空（本机演示标注，不上传）。坐标到设备的**注入**（把标注笔画落到设备画面）属阶段3，本项只做 overlay 视觉层。
+- **实现**：`OverlayApp` whiteboard 模式——`drawModel`（笔画结构/几何推导/撤销/清空）+ SVG 渲染（polyline/line/arrow 三线/rect/ellipse）；工具条（笔型 5 种、颜色 7 色、粗细 2/4/8、撤销/清空/退出）；演示页「白板标注」按钮切换。
+- **验证**：vitest `OverlayApp whiteboard mode`（笔画绘制/撤销/清空/矩形/退出）；Playwright overlay.html whiteboard 页 0 错误。
+- **真机验收**：overlay 对齐精度 + 坐标映射注入（阶段3）——待用户真机，如实标注。
+- **状态**：代码落地 main 本地，**未发版**；**真机未验**。

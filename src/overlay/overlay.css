@@ -1,0 +1,117 @@
+/* 镜像窗口 overlay 叠加层样式（X10-189 阶段2）。
+   透明窗口背景：只显示激光点 / 白板笔画与工具条，不遮挡下方 scrcpy 画面。 */
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  user-select: none;
+}
+
+.overlay-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.overlay-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* 工具条：悬浮在顶部，半透明深色底，白字。 */
+.overlay-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(20, 22, 28, 0.85);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  color: #f2f4f8;
+  font-size: 13px;
+  z-index: 2;
+}
+
+.overlay-tools,
+.overlay-colors,
+.overlay-sizes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.overlay-btn {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.overlay-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.overlay-btn.active {
+  background: #3b82f6;
+  color: #fff;
+}
+.overlay-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.overlay-size {
+  min-width: 24px;
+}
+.overlay-exit {
+  background: rgba(255, 59, 48, 0.25);
+}
+.overlay-exit:hover {
+  background: rgba(255, 59, 48, 0.5);
+}
+
+.overlay-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.overlay-swatch.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+}
+
+.overlay-spacer {
+  width: 6px;
+}
+
+.overlay-hint {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(20, 22, 28, 0.6);
+  color: #e8ebf0;
+  font-size: 12px;
+  z-index: 2;
+}

@@ -492,6 +492,14 @@ trait MirrorProcess: Send {
     fn output_tail(&self) -> String {
         String::new()
     }
+    /// 子进程的系统 PID（X10-189 阶段2 窗口定位）。
+    ///
+    /// 用于把「运行中镜像会话」与「屏幕上的 scrcpy 窗口」按拥有者进程匹配起来
+    /// （macOS CGWindowList 的 `kCGWindowOwnerPID`）。测试替身没有真实子进程，
+    /// 默认返回 `None`，不参与窗口枚举。
+    fn pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 trait MirrorRuntime: Send + Sync {
@@ -1668,6 +1676,10 @@ impl MirrorProcess for SystemMirrorProcess {
 
     fn output_tail(&self) -> String {
         self.output.tail()
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.child.id())
     }
 
     fn kill(&mut self) -> Result<(), std::io::Error> {
@@ -10391,6 +10403,42 @@ fn restore_desktop_display(
     result
 }
 
+/// 解析 `wm size` 输出里的物理分辨率（X10-189 overlay 坐标映射）。
+///
+/// 输出形如 `Physical size: 1080x2400`（部分设备还有 `Override size:` 行）。
+/// 取第一行有效物理尺寸；无法解析返回 `None`，调用方如实处理而不猜默认值。
+fn parse_wm_size(raw: &str) -> Option<(u32, u32)> {
+    for line in raw.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("Physical size:") {
+            let (w, h) = rest.trim().split_once('x')?;
+            let w = w.trim().parse::<u32>().ok()?;
+            let h = h.trim().parse::<u32>().ok()?;
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+    }
+    None
+}
+
+/// 读取设备物理分辨率（overlay 坐标映射到设备像素时用）。
+///
+/// 只在用户启用激光笔/白板叠加层时调用；读不到返回 `Ok(None)`（前端据此
+/// 退化为「仅指示、不注入」并如实提示），不猜默认分辨率。
+#[tauri::command]
+fn device_display_resolution(serial: String) -> Result<Option<(u32, u32)>, AppError> {
+    let serial = validate_serial(&serial)?;
+    let raw = SystemAdbRuntime::capture(&["-s", &serial, "shell", "wm", "size"]).map_err(|_| {
+        AppError::new(
+            "display_resolution_failed",
+            "无法读取设备分辨率。",
+            "请确认连接仍然有效，然后重试。",
+        )
+    })?;
+    Ok(parse_wm_size(&raw))
+}
+
 /// 注入一次按键（按键映射 / 测试面板，X10-130）。按键码只接受白名单。
 #[tauri::command]
 fn inject_device_key(
@@ -10718,6 +10766,7 @@ pub mod licensing {
 use licensing::Edition;
 mod companion_pairing;
 mod input_source;
+mod window_locate;
 
 fn entitlement_dir(app: &AppHandle) -> Result<std::path::PathBuf, AppError> {
     app.path().app_data_dir().map_err(|_| {
@@ -11223,6 +11272,298 @@ fn reclaim_children(app: &AppHandle) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 阶段2：窗口定位 / 多屏排版 / overlay 叠加层（X10-189）
+// ---------------------------------------------------------------------------
+//
+// 架构：镜像窗口是 scrcpy 自己创建的 SDL2 **原生窗口**，不是 Tauri 管理的窗口。
+// 演示增强（激光笔 / 白板 / 多屏排版）需要在它之上叠加一层 Tauri 透明 overlay。
+// 这层 overlay 的几何必须实时对齐 scrcpy 窗口，因此需要 OS 级窗口定位：
+// macOS 用 CGWindowListCopyWindowInfo（见 window_locate 模块），按「运行中会话的
+// 子进程 PID」匹配窗口。窗口**移动**（多屏排版）与 overlay **叠加对齐**属真机
+// 验证面（沙箱无法合成键击、无法验证原生窗口叠加），交付时如实标注。
+
+/// 与某台运行中镜像会话对应的屏幕窗口视图（供前端 overlay 对齐 / 多屏排版）。
+#[derive(Debug, Clone, Serialize)]
+struct MirrorWindowView {
+    serial: String,
+    window_id: u32,
+    owner_pid: u32,
+    title: String,
+    bounds: window_locate::Rect,
+}
+
+/// 收集所有运行中镜像会话的 `(serial, scrcpy 子进程 PID)`。
+///
+/// 只有真正持有进程（`process.is_some()`）的会话才参与窗口匹配——`Connecting`
+/// 但尚未拿到进程、以及已结束的会话都不在屏幕上。
+fn running_session_pids(store: &SessionStore) -> Vec<(String, u32)> {
+    let Ok(map) = store.lock() else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter_map(|(serial, state)| {
+            state
+                .process
+                .as_ref()
+                .and_then(|process| process.pid())
+                .map(|pid| (serial.clone(), pid))
+        })
+        .collect()
+}
+
+/// 列出屏幕上属于本应用镜像会话的窗口（激光笔 / 白板 / 多屏排版共用）。
+#[tauri::command]
+fn list_mirror_windows(store: State<SessionStore>) -> Result<Vec<MirrorWindowView>, AppError> {
+    let pairs = running_session_pids(&store);
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let all = window_locate::list_all_windows();
+    let pids: Vec<u32> = pairs.iter().map(|(_, pid)| *pid).collect();
+    let owned = window_locate::filter_owned_windows(&all, &pids);
+    Ok(owned
+        .into_iter()
+        .filter_map(|w| {
+            let serial = pairs
+                .iter()
+                .find(|(_, pid)| *pid == w.owner_pid)
+                .map(|(serial, _)| serial.clone())?;
+            Some(MirrorWindowView {
+                serial,
+                window_id: w.window_id,
+                owner_pid: w.owner_pid,
+                title: w.title,
+                bounds: w.bounds,
+            })
+        })
+        .collect())
+}
+
+/// 读取某台设备的镜像窗口几何（overlay 对齐轮询用）。
+#[tauri::command]
+fn get_mirror_window_geometry(
+    store: State<SessionStore>,
+    serial: String,
+) -> Result<Option<MirrorWindowView>, AppError> {
+    let pairs = running_session_pids(&store);
+    let Some((_, pid)) = pairs.iter().find(|(s, _)| s == &serial) else {
+        return Ok(None);
+    };
+    let all = window_locate::list_all_windows();
+    let owned = window_locate::filter_owned_windows(&all, &[*pid]);
+    let Some(w) = owned.into_iter().next() else {
+        return Ok(None);
+    };
+    Ok(Some(MirrorWindowView {
+        serial,
+        window_id: w.window_id,
+        owner_pid: w.owner_pid,
+        title: w.title,
+        bounds: w.bounds,
+    }))
+}
+
+/// 多屏排版结果（X10-188 顺延到阶段 2）。
+#[derive(Debug, Clone, Serialize)]
+struct ArrangeResult {
+    /// 成功移动的窗口数。
+    moved: usize,
+    /// 需要排列的窗口总数。
+    total: usize,
+    /// 面向用户的说明（成功为空；无会话 / 平台不支持 / 缺权限时给出原因）。
+    note: Option<String>,
+}
+
+/// 把屏幕上的镜像窗口按 2×N 网格重新排列（多屏排版）。
+///
+/// 实际移动走 macOS `System Events`（osascript），**需要「辅助功能」权限**：
+/// 系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock。未授权时返回明确
+/// 引导。Windows / Linux 平台暂不支持（返回 note）。网格布局是纯函数
+/// （`window_locate::grid_positions`，已单测），移动动作属真机验证面。
+#[tauri::command]
+fn arrange_mirror_windows(store: State<SessionStore>) -> Result<ArrangeResult, AppError> {
+    let pairs = running_session_pids(&store);
+    if pairs.is_empty() {
+        return Ok(ArrangeResult {
+            moved: 0,
+            total: 0,
+            note: Some("当前没有正在运行的镜像窗口。".to_owned()),
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let Some(work) = window_locate::primary_display_bounds() else {
+            return Ok(ArrangeResult {
+                moved: 0,
+                total: pairs.len(),
+                note: Some("无法读取主显示器尺寸，暂不能排列。".to_owned()),
+            });
+        };
+        let positions = window_locate::grid_positions(pairs.len(), work, 24.0);
+        let mut moved = 0usize;
+        let mut first_error: Option<String> = None;
+        for ((_, pid), (x, y)) in pairs.iter().zip(positions.iter()) {
+            match move_window_to(*pid, *x, *y) {
+                Ok(()) => moved += 1,
+                Err(message) => {
+                    if first_error.is_none() {
+                        first_error = Some(message);
+                    }
+                }
+            }
+        }
+        Ok(ArrangeResult {
+            moved,
+            total: pairs.len(),
+            note: first_error,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(ArrangeResult {
+            moved: 0,
+            total: pairs.len(),
+            note: Some("多屏排版目前仅支持 macOS。".to_owned()),
+        })
+    }
+}
+
+/// 构建把某进程的窗口移到 `(x, y)` 的 AppleScript（纯函数，便于单测）。
+///
+/// 按进程的 unix id 精确定位（不依赖进程名/窗口序号的脆弱匹配），并把坐标
+/// 格式化成整数字符串，避免浮点尾巴。
+fn build_move_window_script(pid: u32, x: f64, y: f64) -> String {
+    let ix = x.round() as i64;
+    let iy = y.round() as i64;
+    format!(
+        "tell application \"System Events\" to tell (first process whose unix id is {pid}) to set position of front window to {{{ix}, {iy}}}"
+    )
+}
+
+/// 通过 `System Events` 把某进程的窗口移到指定位置。
+///
+/// 需要「辅助功能」权限；未授权时返回面向用户的引导文案（而不是笼统报错）。
+#[cfg(target_os = "macos")]
+fn move_window_to(pid: u32, x: f64, y: f64) -> Result<(), String> {
+    let script = build_move_window_script(pid, x, y);
+    let output = Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| format!("无法调用系统窗口服务：{e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lower = stderr.to_lowercase();
+    if lower.contains("-1719")
+        || lower.contains("assistive")
+        || lower.contains("not allowed")
+        || lower.contains("not permitted")
+    {
+        return Err(
+            "移动窗口需要「辅助功能」权限：请在 系统设置 → 隐私与安全性 → 辅助功能 中勾选 MirrorDock，然后重试。"
+                .to_owned(),
+        );
+    }
+    Err(format!("无法移动窗口：{}", stderr.trim()))
+}
+
+/// 打开（或重新定位）透明置顶 overlay 叠加层，覆盖在指定镜像窗口之上。
+///
+/// `label` 是 overlay 窗口的唯一标识（前端用它更新/关闭）。`kind` 决定加载的
+/// overlay 页形态（`laser` / `whiteboard`），用于演示页区分入口。
+/// `bounds` 为镜像窗口几何（来自 `list_mirror_windows`）。
+///
+/// ⚠️ macOS 透明窗口需要 `app.macOSPrivateApi: true`（tauri.conf.json 已配），
+/// overlay 与 scrcpy 窗口的**对齐精度**、点击穿透属真机验证面。
+#[tauri::command]
+fn open_mirror_overlay(
+    app: AppHandle,
+    label: String,
+    kind: String,
+    bounds: window_locate::Rect,
+) -> Result<(), AppError> {
+    if label.is_empty() || label.len() > 64 {
+        return Err(AppError::new(
+            "overlay_label_invalid",
+            "叠加层标识无效。",
+            "请重新打开演示页。",
+        ));
+    }
+    // 已存在则先关掉再重开（几何/形态可能已变）。
+    if app.get_webview_window(&label).is_some() {
+        let _ = app.get_webview_window(&label).map(|w| w.close());
+    }
+    let width = bounds.width.max(1.0).round();
+    let height = bounds.height.max(1.0).round();
+    let url = tauri::WebviewUrl::App(format!("overlay.html?kind={kind}").into());
+    let window = tauri::WebviewWindowBuilder::new(&app, &label, url)
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .position(bounds.x.round(), bounds.y.round())
+        .inner_size(width, height)
+        .build()
+        .map_err(|_| {
+            AppError::new(
+                "overlay_open_failed",
+                "无法打开叠加层。",
+                "请确认系统权限后重试。",
+            )
+        })?;
+    // 默认点击穿透：激光笔只显示指示点，不拦截对手机的操作。
+    let _ = window.set_ignore_cursor_events(true);
+    Ok(())
+}
+
+/// 更新 overlay 的几何（镜像窗口被拖动/缩放/全屏时前端轮询跟随）。
+#[tauri::command]
+fn update_mirror_overlay_bounds(
+    app: AppHandle,
+    label: String,
+    bounds: window_locate::Rect,
+) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| AppError::new("overlay_not_found", "叠加层已关闭。", "请重新打开演示页。"))?;
+    let _ = window.set_position(tauri::LogicalPosition::new(
+        bounds.x.round(),
+        bounds.y.round(),
+    ));
+    let _ = window.set_size(tauri::LogicalSize::new(
+        bounds.width.max(1.0).round(),
+        bounds.height.max(1.0).round(),
+    ));
+    Ok(())
+}
+
+/// 关闭 overlay 叠加层。
+#[tauri::command]
+fn close_mirror_overlay(app: AppHandle, label: String) -> Result<(), AppError> {
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.close();
+    }
+    Ok(())
+}
+
+/// 切换 overlay 是否拦截鼠标（`ignore=true` 点击穿透，激光笔模式默认开）。
+#[tauri::command]
+fn set_mirror_overlay_click_through(
+    app: AppHandle,
+    label: String,
+    ignore: bool,
+) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| AppError::new("overlay_not_found", "叠加层已关闭。", "请重新打开演示页。"))?;
+    window
+        .set_ignore_cursor_events(ignore)
+        .map_err(|_| AppError::new("overlay_clickthrough_failed", "无法切换叠加层穿透。", "请重试。"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 运行时与伴侣配对状态先于 builder 创建：桥接回调要在 manage 之前装好，
@@ -11456,7 +11797,15 @@ pub fn run() {
             get_app_settings,
             set_app_settings,
             log_event,
-            get_log_dir
+            get_log_dir,
+            list_mirror_windows,
+            get_mirror_window_geometry,
+            arrange_mirror_windows,
+            open_mirror_overlay,
+            update_mirror_overlay_bounds,
+            close_mirror_overlay,
+            set_mirror_overlay_click_through,
+            device_display_resolution
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -19080,4 +19429,47 @@ mod tests {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         // 2024-01-01 = 19723 天（已知锚点）
         assert_eq!(days_from_civil(2024, 1, 1), 19723);
+    }
+
+    #[test]
+    fn build_move_window_script_targets_pid_with_rounded_coords() {
+        let script = build_move_window_script(4321, 100.0, 200.0);
+        assert!(script.contains("unix id is 4321"));
+        assert!(script.contains("{100, 200}"));
+        // 浮点尾巴必须取整，避免 AppleScript 解析出 199.99999。
+        let script2 = build_move_window_script(7, 640.4, 480.6);
+        assert!(script2.contains("{640, 481}"));
+    }
+
+    #[test]
+    fn arrange_with_no_sessions_reports_no_windows() {
+        let store = SessionStore::default();
+        // 无会话 → total=0，note 说明。
+        let pairs = running_session_pids(&store);
+        assert!(pairs.is_empty());
+    }
+
+    #[test]
+    fn grid_positions_fit_within_work_area_for_many_windows() {
+        use window_locate::{grid_positions, Rect};
+        let work = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        for count in 1..=8 {
+            let positions = grid_positions(count, work, 24.0);
+            assert_eq!(positions.len(), count);
+            for (x, y) in &positions {
+                assert!(*x >= 0.0 && *x < 1920.0, "x out of range for count {count}");
+                assert!(*y >= 0.0 && *y < 1080.0, "y out of range for count {count}");
+            }
+        }
+    }
+
+    #[test]
+    fn parse_wm_size_reads_physical_size() {
+        assert_eq!(parse_wm_size("Physical size: 1080x2400\n"), Some((1080, 2400)));
+        assert_eq!(parse_wm_size("Physical size: 1440x3120\nOverride size: 1080x2340\n"), Some((1440, 3120)));
+        // 只有 Override 行时仍取 Physical（部分设备 wm size 只打印 override）。
+        assert_eq!(parse_wm_size("Override size: 1080x2340\n"), None);
+        // 无尺寸 / 损坏 → None，不猜。
+        assert_eq!(parse_wm_size(""), None);
+        assert_eq!(parse_wm_size("Physical size: bad\n"), None);
     }

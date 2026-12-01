@@ -8,7 +8,7 @@ import {
   type AssistantViewKey,
 } from "./assistantViews";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -449,6 +449,27 @@ export function writeDeckSlides(slides: DeckSlide[]): void {
 export function isDeckSlidePath(path: string): boolean {
   const ext = path.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase() ?? "";
   return DECK_EXTENSIONS.includes(ext);
+}
+
+// X10-189 阶段2：镜像窗口 overlay（激光笔/白板）与多屏排版的类型与纯函数。
+/** 与 Rust 侧 window_locate::Rect 对齐的窗口几何。 */
+export interface MirrorWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+/** list_mirror_windows / get_mirror_window_geometry 返回的窗口视图。 */
+export interface MirrorWindowView {
+  serial: string;
+  window_id: number;
+  owner_pid: number;
+  title: string;
+  bounds: MirrorWindowBounds;
+}
+/** 把可能含 `:`（无线端点）的序列号净化成合法 Tauri 窗口 label。 */
+export function sanitizeWindowLabel(serial: string): string {
+  return serial.replace(/[^A-Za-z0-9_-]/g, "-");
 }
 export function readOptions(): SessionOptions {
   try {
@@ -1335,6 +1356,15 @@ function App() {
   const [deckPresenting, setDeckPresenting] = useState<string | null>(null);
   const [deckNotice, setDeckNotice] = useState<string | null>(null);
   const [deckError, setDeckError] = useState<string | null>(null);
+  // X10-189 阶段2：镜像窗口 overlay（激光笔/白板）+ 多屏排版。
+  const [overlayActive, setOverlayActive] = useState<"laser" | "whiteboard" | null>(null);
+  const [overlaySerial, setOverlaySerial] = useState<string | null>(null);
+  const [overlayNotice, setOverlayNotice] = useState<string | null>(null);
+  const [overlayError, setOverlayError] = useState<string | null>(null);
+  const [arrangeBusy, setArrangeBusy] = useState(false);
+  const [arrangeMessage, setArrangeMessage] = useState<string | null>(null);
+  const overlayPollRef = useRef<number | null>(null);
+  const overlayWindowRef = useRef<{ label: string; serial: string } | null>(null);
   const replayCancelRef = useRef(false);
   // X10-131 定时录制计划：计划存本机 localStorage；运行日志只在内存展示。
   // 触发前提与应用运行一致——不做后台拉起，不绕过设备授权；到点时设备需
@@ -3557,6 +3587,137 @@ function App() {
     }
   }
 
+  // -- X10-189 阶段2：镜像窗口 overlay（激光笔/白板）+ 多屏排版 --
+
+  function currentMirrorSerial(): string | null {
+    return overlaySerial ?? transferDeviceSerial ?? readySerial ?? sessionSerial;
+  }
+
+  function stopOverlayTracking() {
+    if (overlayPollRef.current !== null) {
+      window.clearInterval(overlayPollRef.current);
+      overlayPollRef.current = null;
+    }
+  }
+
+  function startOverlayTracking(label: string, serial: string) {
+    stopOverlayTracking();
+    // 轮询 scrcpy 窗口几何：拖动/缩放/全屏时 overlay 实时跟随 + 内容同步。
+    overlayPollRef.current = window.setInterval(() => {
+      void (async () => {
+        try {
+          const win = await invoke<MirrorWindowView | null>("get_mirror_window_geometry", { serial });
+          if (!win) return;
+          await invoke("update_mirror_overlay_bounds", { label, bounds: win.bounds });
+          // overlay 页用自身局部坐标（原点在窗口左上），只发尺寸用于坐标映射。
+          await emitTo(
+            label,
+            "overlay-geometry",
+            { width: win.bounds.width, height: win.bounds.height },
+          );
+        } catch {
+          // 会话结束即停；下轮 get 返回 None，不再更新。
+        }
+      })();
+    }, 300);
+  }
+
+  async function openMirrorOverlay(mode: "laser" | "whiteboard") {
+    setOverlayError(null);
+    setOverlayNotice(null);
+    const serial = currentMirrorSerial();
+    if (!serial) {
+      setOverlayError("请先连接并授权一台手机。");
+      return;
+    }
+    // 设备分辨率（坐标映射用）：读不到则退化为「仅指示、不注入」并如实提示。
+    let deviceW = 0;
+    let deviceH = 0;
+    try {
+      const res = await invoke<[number, number] | null>("device_display_resolution", { serial });
+      if (res && res[0] > 0 && res[1] > 0) {
+        deviceW = res[0];
+        deviceH = res[1];
+      }
+    } catch {
+      /* 读不到分辨率：仅指示 */
+    }
+    let windows: MirrorWindowView[];
+    try {
+      windows = await invoke<MirrorWindowView[]>("list_mirror_windows");
+    } catch (error) {
+      setOverlayError(errorMessage(error, "无法读取镜像窗口。"));
+      return;
+    }
+    const target = windows.find((w) => w.serial === serial) ?? windows[0];
+    if (!target) {
+      setOverlayError("没有找到镜像窗口；请先开始镜像再开启标注。");
+      return;
+    }
+    const label = sanitizeWindowLabel(`mirror-overlay-${serial}`);
+    try {
+      await invoke("open_mirror_overlay", { label, kind: mode, bounds: target.bounds });
+      setOverlayActive(mode);
+      setOverlaySerial(serial);
+      overlayWindowRef.current = { label, serial };
+      if (deviceW > 0) {
+        await emitTo(
+          label,
+          "overlay-device-size",
+          { width: deviceW, height: deviceH },
+        );
+      }
+      startOverlayTracking(label, serial);
+      setOverlayNotice(
+        deviceW > 0
+          ? mode === "laser"
+            ? "激光笔已开启：移动显示指示点，点击转发到手机。"
+            : "白板标注已开启：按住拖动画笔。"
+          : mode === "laser"
+            ? "激光笔已开启（未读到设备分辨率，仅指示、不转发点击）。"
+            : "白板标注已开启（未读到设备分辨率）。",
+      );
+    } catch (error) {
+      setOverlayError(errorMessage(error, "无法打开叠加层。"));
+    }
+  }
+
+  async function closeMirrorOverlay() {
+    if (overlayWindowRef.current) {
+      try {
+        await invoke("close_mirror_overlay", { label: overlayWindowRef.current.label });
+      } catch {
+        /* 窗口可能已关 */
+      }
+    }
+    stopOverlayTracking();
+    overlayWindowRef.current = null;
+    setOverlayActive(null);
+    setOverlaySerial(null);
+  }
+
+  async function arrangeMirrorWindows() {
+    setArrangeBusy(true);
+    setArrangeMessage(null);
+    setOverlayError(null);
+    try {
+      const res = await invoke<{ moved: number; total: number; note: string | null }>("arrange_mirror_windows");
+      if (res.note) {
+        setOverlayError(res.note);
+      } else {
+        setOverlayNotice(`已按网格排列 ${res.moved} / ${res.total} 个镜像窗口。`);
+      }
+      setArrangeMessage(`${res.moved} / ${res.total}`);
+    } catch (error) {
+      setOverlayError(errorMessage(error, "排列失败。"));
+    } finally {
+      setArrangeBusy(false);
+    }
+  }
+
+  // 组件卸载时清理几何轮询（避免离开演示页后后台空转）。
+  useEffect(() => stopOverlayTracking, []);
+
   // X10-140 回放脚本导出 / 导入：与映射方案同一套文件读写与校验策略。
   async function exportReplays() {
     setReplayError(null);
@@ -5038,6 +5199,10 @@ function App() {
               { label: options.desktop_mode ? "关闭桌面模式" : "开启桌面模式", onClick: () => void applyOptionsUpdate({ ...options, desktop_mode: !options.desktop_mode }), disabled: applyingOptions },
               // X10-186：手机麦克风采集，隐私默认关 + 显式开启；开启时强制保留系统声音转发（audio=true）。
               { label: options.mic_audio ? "关闭手机麦克风采集" : "开启手机麦克风采集", onClick: () => void applyOptionsUpdate({ ...options, mic_audio: !options.mic_audio, audio: options.mic_audio ? options.audio : true }), disabled: applyingOptions || options.camera_source },
+              // X10-189 阶段2：镜像窗口叠加层（激光笔/白板）与多屏排版。
+              { label: overlayActive === "laser" ? "关闭激光笔" : "激光笔", onClick: () => void (overlayActive === "laser" ? closeMirrorOverlay() : openMirrorOverlay("laser")), disabled: activeSessionCount === 0 },
+              { label: overlayActive === "whiteboard" ? "关闭白板" : "白板标注", onClick: () => void (overlayActive === "whiteboard" ? closeMirrorOverlay() : openMirrorOverlay("whiteboard")), disabled: activeSessionCount === 0 },
+              { label: "全部排列", onClick: () => void arrangeMirrorWindows(), disabled: arrangeBusy || activeSessionCount === 0 },
               { label: "查看演示指南", onClick: () => { setExpandedKbIds(new Set(["kb-demo"])); openView("help"); } },
             ],
           },
@@ -5082,6 +5247,31 @@ function App() {
                           ))}
                         </tbody>
                       </table>
+                    </div>
+                  )}
+                </div>
+              </section>
+            ),
+          },
+          // X10-189 阶段2：镜像窗口叠加层状态与多屏排版（真实状态原则，不写假数据）。
+          {
+            kind: "custom",
+            children: (
+              <section className="card">
+                <div className="card-head">
+                  <h3 className="card-title">演示增强</h3>
+                  <span className={`badge ${overlayActive ? "ok" : "neutral"}`}>{overlayActive ? `叠加层：${overlayActive === "laser" ? "激光笔" : "白板"}` : "未开启"}</span>
+                  <span className="spacer" />
+                </div>
+                <div className="card-body">
+                  <p className="hint">激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。叠加层与窗口定位需要 macOS「辅助功能」权限（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock）。</p>
+                  {overlayNotice && <p className="notice ok">{overlayNotice}</p>}
+                  {overlayError && <p className="notice bad">{overlayError}</p>}
+                  {arrangeMessage && !overlayError && <p className="hint">最近一次排列：{arrangeMessage}</p>}
+                  {overlayActive && (
+                    <div className="chip-row" role="group" aria-label="叠加层操作">
+                      <button type="button" className="chip" onClick={() => void closeMirrorOverlay()}>关闭叠加层</button>
+                      <span className="muted">叠加层跟随镜像窗口移动（实时轮询）。</span>
                     </div>
                   )}
                 </div>
@@ -7926,7 +8116,7 @@ function App() {
           {view === "present" && (
             <section className="ctx-block">
               <h3>演示边界</h3>
-              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏。激光笔 / 白板标注、多屏排版仍在规划（见演示指南），不伪装。</p>
+              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。叠加层与窗口定位在 macOS 上需要「辅助功能」权限（见演示指南），不伪装。</p>
             </section>
           )}
         </aside>
