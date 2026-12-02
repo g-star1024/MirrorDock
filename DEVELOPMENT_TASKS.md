@@ -1911,6 +1911,11 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **验证**：`pnpm vitest run` 161/161；`pnpm build` exit 0；mock Tauri 走查：相册宫格视图（无重复列表 + 宫格/列表切换 + hint「媒体库 0.0s·首图 0.0s」+ 0字节「无法预览」占位）、列表视图（表格 + 列表高亮 + 长文件名无溢出）、设备信息页（设备控制卡「已读取 0.0s」+ 存储卡「读取中…」）、console `[perf] list_gallery_media 0ms (32 条)`；**0 console 错误**（截图 `walk-album-grid.png`/`walk-album-list.png`/`walk-info-perf.png`）。
 - **状态**：✅ 已随 **v0.4.54-beta** 发版（Release `464460516`，34 assets 全齐，latest.json=0.4.54，四平台 url+signature 齐全，四平台 version-check 全 OK）。CI run `46603427700` success。
 
+## RELEASE-2026-12-02 v0.4.55-beta 发版核验（投屏演示增强批次 X10-186~194）
+- **流程**：10:20 用户拍板「选 2，不等真机验收直接发」→ release commit `25033e8`（版本三件套 0.4.55 + 发版文档 + 台账 + README/官网 22 处同步）→ tag `v0.4.55-beta`（annotated bea9a65 → 25033e8）推送 → CI run `46794978321` **7 jobs 全 success**（验证/伴侣 APK/四平台打包/发布）。
+- **核验（全部通过）**：Release id `465740487`、**34 assets 全齐**（latest.json / companion APK 0.4.55 / 四平台安装包 / SHA256SUMS）、`latest.json version = 0.4.55`、Release body 由 CI 注入「## 本版更新内容」+ 发版文档纯 `##` 小节（无重复顶级标题）。
+- **真实状态**：真机未验项（overlay 对齐精度 / 白板注入平滑度 / 滚动手感 / Windows·Linux 运行时）已在发版文档「真实状态说明」节如实标注；验收清单 A1/A2 + B1~B6 + C1~C3 仍待用户逐项勾验。
+
 ## X10-186 手机麦克风采集（投屏演示增强 · 阶段1-①）（2026-12-01 傍晚，用户拍板）
 - **范围**：用户拍板「开发投屏演示增强（激光笔/白板/演示文稿/多屏/麦克风）+ 镜像窗口触摸板手势」；方案确认「麦克风=**手机**麦克风、接受 overlay 路径、按阶段1→2→3」。本项为阶段1-①。
 - **实现**：`SessionOptions` 加 `mic_audio: bool`（**默认 false，隐私红线**，A1-05 承诺不变）；`arguments()` 组装 `--audio-source=mic`（仅当 `audio && !camera_source`，摄像头源强制静音）；`record_arguments()` 录制通道同样支持；前端 `SessionOptions` 类型 + sanitize + defaultOptions 加 `mic_audio`；演示页动作区加「开启/关闭手机麦克风采集」开关（开启时强制 `audio=true`，摄像头源下禁用）；kb-demo 与侧栏演示边界说明同步更新（不再称"麦克风不采集"，如实改为"采集的是手机麦克风，默认关闭"）。
