@@ -1985,3 +1985,10 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **依赖**：windows-sys 0.59 仅 Windows target（与 tauri 间接依赖同版本，只扩 Win32_Foundation + Win32_UI_WindowsAndMessaging 两个 feature，Cargo.lock +1 行）。
 - **真实状态**：Windows `window_id` 无稳定等价物如实置 0（过滤走 owner_pid）；Linux 坐标为 X11 逻辑坐标、Wayland 仅 XWayland；**运行时行为（枚举到的窗口几何、移动是否生效）需 Windows/Linux 真机**，验收清单新增 C3。前端三处文案同步为三平台实况（macOS 辅助功能 / Windows 免配 / Linux xdotool）。
 - **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；Windows/Linux 真机未验（发版 CI 四平台构建会真编译）——发版文档已如实标注。
+
+## X10-195 相册文件名整行铺开（本机 WKWebView 布局回归的防脆弱重构）（2026-12-02）
+- **现象**：用户真机（v0.4.54/0.4.55 客户端）相册宫格的长文件名不在各自卡片内截断，而是整行连成一片铺满网格宽度——即「改了无数次」仍复现的问题。
+- **排查（先建能力再下结论）**：逐版核对 git tag 源码——截断 CSS（overflow:hidden + ellipsis + nowrap）自 v0.4.40 起就一直在源码里；v0.4.54/0.4.55 的 dist 产物 grep 确认规则未被 minify 丢弃；用 **真实 dist JS+CSS + Tauri bridge stub** 在 Playwright **Chromium 与 WebKit**（与 WKWebView 同引擎）驱动真实相册 UI，两引擎 computed style 与几何全部正确（nameW≈129 / scrollW≈316，截断+省略号正常）。即：**产物与可复现环境全部正确，问题只在本机新版 macOS WKWebView**——文件名截断此前完全依赖「flex 交叉轴 stretch 把 span 拉到按钮内容宽」这一机制，该机 WebKit 在这条路径上有布局回归。
+- **修复（X10-195 双保险，不再依赖 stretch）**：①`.gallery-thumb` 加 `overflow: hidden`（卡级兜底裁剪，无论内部 span 盒算成多宽都画不出卡片）；②`.gallery-thumb-name` 加显式 `width: 100%; max-width: 100%; min-width: 0`（百分比宽直接解析为按钮内容盒宽，绕过 stretch）。改 `src/App.css` 两处，零 TS/Rust 改动。
+- **验证**：vite build exit 0（新 CSS hash Dcg6fFeA）；真实 dist UI + stub 双引擎复验：nameW=129/scrollW=316、nameInsideBtn=true、卡片无溢出（btnSW=btnW），WebKit/Chromium 截图均逐卡截断带省略号（fix-webkit.png / fix-chromium.png）；vitest **181/181**。
+- **状态**：✅ 已随 v0.4.56-beta 发版（2026-12-02）；**待用户重启客户端后真机确认**——若本版仍铺开，说明本机 WKWebView 回归超出 CSS 可覆盖范围，下一步改 JS 截断（mid-ellipsis）方案。

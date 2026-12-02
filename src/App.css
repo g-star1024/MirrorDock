@@ -1840,6 +1840,8 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
 .gallery-preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--sp-3); }
 .gallery-thumb {
   display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 7px;
+  /* X10-195：overflow hidden 是卡级兜底——文件名截断不再依赖内部 span 自身裁剪。 */
+  overflow: hidden;
   border: 1px solid var(--line); border-radius: var(--r-control);
   background: var(--surface-2); color: var(--text); text-align: left; cursor: pointer;
   transition: border-color .15s ease, background .15s ease, box-shadow .15s ease, transform .12s ease;
@@ -1858,7 +1860,10 @@ form.detail-row > button[type="submit"] { flex: 0 0 auto; }
 .gallery-thumb-photo small { font-size: 10px; color: var(--muted); }
 .gallery-thumb-video { flex-direction: column; gap: 2px; font-size: 20px; }
 .gallery-thumb-video small { font-size: 11px; }
-.gallery-thumb-name { display: block; font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* X10-195：文件名截断双保险——显式 width:100% 直接解析为按钮内容盒宽度，
+   不依赖 flex 交叉轴 stretch（新版 macOS WKWebView 在该路径上有布局回归，
+   源码里 overflow/ellipsis 一直正确但真机仍整行铺开，见 X10-192~194 反复）。 */
+.gallery-thumb-name { display: block; width: 100%; max-width: 100%; min-width: 0; font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gallery-lightbox {
   position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center;
   padding: 32px; background: rgba(4, 8, 18, .72);
