@@ -1916,21 +1916,21 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **实现**：`SessionOptions` 加 `mic_audio: bool`（**默认 false，隐私红线**，A1-05 承诺不变）；`arguments()` 组装 `--audio-source=mic`（仅当 `audio && !camera_source`，摄像头源强制静音）；`record_arguments()` 录制通道同样支持；前端 `SessionOptions` 类型 + sanitize + defaultOptions 加 `mic_audio`；演示页动作区加「开启/关闭手机麦克风采集」开关（开启时强制 `audio=true`，摄像头源下禁用）；kb-demo 与侧栏演示边界说明同步更新（不再称"麦克风不采集"，如实改为"采集的是手机麦克风，默认关闭"）。
 - **隐私**：默认关闭 + 显式开启；只采手机麦克风，不采电脑麦克风；不入日志。
 - **验证**：`cargo test` **278/278**（+1 新 `mic_audio_is_off_by_default_and_emits_audio_source_mic_only_when_enabled`）；`cargo clippy` 干净；`pnpm vitest run` 161/161（readOptions 回填断言补 mic_audio）；`pnpm build` exit 0；Playwright 走查演示页（动作区含「开启手机麦克风采集」、切换无报错、**0 console 错误**）。**真机验证**：待用户真机确认（手机端麦克风能否采集，scrcpy `--audio-source=mic` 需设备支持）。
-- **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02，用户拍板「不等真机验收直接发」；真机未验项已在发版文档如实标注）。
 
 ## X10-187 演示文稿管理（投屏演示增强 · 阶段1-②）（2026-12-01 傍晚，用户拍板）
 - **范围**：演示页「演示文稿」卡——本机演示文件（图片/PDF）列表管理 + 「投屏到手机」逐张展示（推到手机并打开，镜像随之显示，真正服务投屏演示）。
 - **实现（后端）**：新增 `present_slide_on_phone` 命令——净化文件名（`sanitize_slide_name`：空白连串→`_`、危险字符剔除、全空拒绝，**fail-closed 规避设备端 shell 分词**）+ MIME 白名单（`slide_mime`）+ 推到 `/sdcard/Pictures/MirrorDock演示` + `am start VIEW file://...`（`open_phone_file` trait 方法，固定 action + argv 形式）；invoke_handler 注册。
 - **实现（前端）**：`DeckSlide` 类型 + `readDeckSlides`/`writeDeckSlides`/`isDeckSlidePath`（localStorage，只存本地路径不上传）；演示页「演示文稿」卡（添加多选/移除/上移/下移/预览 openPath/投屏到手机）；`.notice.ok/.bad`、`.cell-name/.cell-actions` CSS；kb-demo、侧栏演示边界说明同步。
 - **验证**：`cargo test` **278/278**（+4 新：`sanitize_slide_name_squeezes_whitespace_and_keeps_safe_chars`、`slide_mime_is_derived_from_extension_whitelist`、`present_slide_pushes_sanitized_name_then_opens_on_phone`、`present_slide_rejects_unsafe_or_missing_local_path`）；`cargo clippy` 干净；`pnpm vitest run` 161/161（`switches_i4_style_function_views_and_keeps_unimplemented_capabilities_honest` 断言更新：演示文稿/麦克风已实现、激光笔/白板/多屏仍"仍在规划"）；`pnpm build` exit 0；Playwright 走查演示页（演示文稿卡「添加文件」+空态、麦克风开关、侧栏边界如实，**0 console 错误**；走查踩坑补 mock `update_session_options`）。**真机验证**：待用户真机（`am start VIEW` 打开图片/PDF 是否成功，`file://` URI 需设备查看器支持）。
-- **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02，用户拍板「不等真机验收直接发」；真机未验项已在发版文档如实标注）。
 
 ## X10-188 多屏排版（投屏演示增强 · 阶段1-③，延后到阶段2）（2026-12-01 傍晚）
 - **架构判定**：镜像是 **scrcpy 原生窗口**（非 Tauri 窗口），Tauri 只能管理自己的窗口——「排列各镜像窗口」必须走 **OS 级窗口定位**（macOS `CGWindowList` 等），与阶段2 overlay 叠加层**共用同一套窗口定位机制**。为避免重复造轮子，本项延后到阶段2（窗口定位基础设施就绪后实现 2×N 网格排列）。
 - **实现（阶段2，X10-189 基础设施之上，2026-12-01 夜间）**：`arrange_mirror_windows` 命令——收集运行中会话的 scrcpy 子进程 PID → `window_locate::grid_positions(count, 主屏, 24)` 计算 2×N 网格 → macOS 经 `osascript`（System Events，按进程 unix id 定位）把每个窗口移到目标位置；无会话/平台不支持/缺辅助功能权限时返回结构化 note。演示页「全部排列」按钮 + `arrangeMirrorWindows()` 前端。
 - **验证**：`cargo test` 290/290（+`build_move_window_script_targets_pid_with_rounded_coords`、`grid_positions_fit_within_work_area_for_many_windows`、`arrange_with_no_sessions_reports_no_windows`）；`cargo clippy` 干净；`pnpm vitest run` 178/178；`pnpm build` exit 0；Playwright 走查演示页（「全部排列」按钮渲染，**0 console 错误**）。
 - **真机验收**：窗口移动经 macOS System Events 需**辅助功能权限**（系统设置→隐私与安全性→辅助功能→勾选 MirrorDock），沙箱无法合成键击、无法验证原生窗口移动——**待用户真机**，交付时如实标注不勾 ✅。Windows/Linux 平台暂不支持（返回 note）。
-- **状态**：代码落地 main 本地，**未发版**（随演示增强批次统一发）；**真机未验**。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02，延后项在阶段2落地为 X10-189 多屏排列）；真机未验——发版文档已如实标注。
 
 ## X10-189 窗口定位基础设施 + 透明置顶 overlay 叠加层（投屏演示增强 · 阶段2）（2026-12-01 夜间）
 - **范围**：OS 级窗口定位（macOS 优先）+ 透明置顶 overlay 窗口。这是阶段2（激光笔/白板/多屏）与阶段3（白板注入）的**公共地基**。
@@ -1943,21 +1943,21 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **隐私红线**：激光笔/白板仅本机演示指示，不上传；坐标注入只经既有 `inject_device_tap`（adb，固定 argv）；不写屏幕帧/输入到日志。
 - **验证**：`cargo test` **291/291**（+8 `window_locate` 单测：网格布局/边界/PID 过滤/坐标映射/退化；+`parse_wm_size`；**+1 真实 macOS 枚举** `real_macos_enumerates_screen_windows`——`CGWindowListCopyWindowInfo` 真在 macOS 上枚举到屏幕窗口、几何合理、主屏边界非退化，把「编译通过」推进到「真实 macOS 枚举」；CI 的 Linux 经 `cfg(target_os="macos")` 跳过）；`cargo clippy` 干净；`pnpm vitest run` **178/178**（+`drawModel` 10、`OverlayApp` 7：激光跟随/点击映射/笔画/撤销/清空/矩形/退出）；`pnpm build` exit 0（dist 含 `overlay.html`）；Playwright 走查：演示页「演示增强」卡（激光笔/白板/全部排列按钮）+ overlay 页（白板工具条/颜色/粗细/撤销/清空/退出 + 激光提示 + 透明背景）均 **0 console 错误**、0 横向溢出。
 - **真机验收**：overlay 叠加层与 scrcpy 窗口的**几何对齐精度**、点击穿透、坐标注入、窗口移动（辅助功能权限）——沙箱无法验证原生窗口叠加/合成键击，**待用户真机**，如实标注不勾 ✅。**验收清单已备**：`docs/投屏演示增强方案.md` 第七节（A1/A2/B1~B6 逐项勾验 + 预期结果 + 备注方式）。
-- **状态**：代码落地 main 本地，**未发版**；**真机未验**（真实 macOS 枚举已验，原生窗口叠加/注入未验）。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；真机未验（真实 macOS 枚举已验，原生窗口叠加/注入未验）——发版文档已如实标注。
 
 ## X10-190 激光笔（投屏演示增强 · 阶段2-⑤）（2026-12-01 夜间）
 - **范围**：镜像窗口 overlay 光标跟随指示点（演示指示，默认不注入点击；点击可转发为设备 tap）。
 - **实现**：复用 X10-189 overlay——`OverlayApp` laser 模式：光标跟随圆点（外圈 25% 透明度 + 实心点）、颜色/粗细控制、点击转发 `inject_device_tap`（需设备分辨率，读不到退化为「仅指示」并如实提示）；演示页「激光笔」按钮切换 + 状态徽章 + 关闭叠加层。
 - **验证**：vitest `OverlayApp laser mode`（激光点跟随、点击映射到设备像素、退出按钮）；Playwright overlay.html laser 页 0 错误；演示页按钮渲染。
 - **真机验收**：overlay 对齐精度 + 点击转发（设备分辨率映射）——待用户真机，如实标注。
-- **状态**：代码落地 main 本地，**未发版**；**真机未验**。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；真机未验——发版文档已如实标注。
 
 ## X10-191 白板标注（投屏演示增强 · 阶段2-⑥，overlay 视觉层）（2026-12-01 夜间）
 - **范围**：overlay 画笔（自由绘制/直线/箭头/矩形/圆）+ 颜色/粗细 + 撤销/清空（本机演示标注，不上传）。坐标到设备的**注入**（把标注笔画落到设备画面）属阶段3，本项只做 overlay 视觉层。
 - **实现**：`OverlayApp` whiteboard 模式——`drawModel`（笔画结构/几何推导/撤销/清空）+ SVG 渲染（polyline/line/arrow 三线/rect/ellipse）；工具条（笔型 5 种、颜色 7 色、粗细 2/4/8、撤销/清空/退出）；演示页「白板标注」按钮切换。
 - **验证**：vitest `OverlayApp whiteboard mode`（笔画绘制/撤销/清空/矩形/退出）；Playwright overlay.html whiteboard 页 0 错误。
 - **真机验收**：overlay 对齐精度 + 坐标映射注入（阶段3）——待用户真机，如实标注。
-- **状态**：代码落地 main 本地，**未发版**；**真机未验**。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；真机未验——发版文档已如实标注。
 
 ## X10-192 白板注入（投屏演示增强 · 阶段3-⑥，笔画→设备 touch 轨迹）（2026-12-01 深夜）
 - **范围**：把 overlay 白板上画的一笔映射到设备像素坐标后，以 touch 轨迹（逐段 `input swipe`）在设备上复现——演示者在镜像窗口白板画线，设备屏幕（如打开的绘图/演示应用）同步出现该手势轨迹。**注入默认关闭**（避免画一笔就误触设备 UI），白板工具条「注入」开关显式开启后每画完一笔自动注入。
@@ -1965,18 +1965,18 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **实现（前端）**：`OverlayApp` 加 `onStroke` 回调 + `injectEnabled` 开关（默认 false，工具条「注入」按钮 aria-pressed）；`endStroke` 时把笔画点经 `localToDevice` 映射后转发；`main.tsx` `stroke()` → `invoke("inject_device_stroke", { serial, points, durationMs })`，时长按路径长估算（≈0.5px/ms，clamp 50..3000）。
 - **验证**：`cargo test` **292/292**（+`stroke_injection_decimates_segments_and_rejects_bad_input`：抽稀/段数上限/空·单点/越界/非法时长）；clippy 干净；vitest **180/180**（+2：默认不注入、开启后映射正确 540/1200→1080/2400）；build exit 0；Playwright 走查 overlay whiteboard：开启「注入」画一笔 → mock 捕获 `inject_device_stroke` **6 点、首点 {135,400}（=100/800×1080, 100/600×2400 映射正确）、durationMs 1689**，0 console 错误（截图 walk-phase2-inject.png，「注入」按钮高亮 + 笔画渲染 + 提示含「注入」）。
 - **真机验收**：注入轨迹在设备屏幕上的**实际呈现**（逐段 swipe 的连续性/平滑度、慢笔画是否有断触）——沙箱只能验证调用链与坐标映射，**待用户真机**，如实标注。
-- **状态**：代码落地 main 本地，**未发版**；**真机未验**（注入链路已验，设备端呈现未验）。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；真机未验（注入链路已验，设备端呈现未验）——发版文档已如实标注。
 
 ## X10-193 overlay 滚轮转发（投屏演示增强 · 阶段3-⑦ 务实版）（2026-12-01 深夜）
 - **架构判定**：**双指捏合缩放 adb `input` 无法注入**——`input tap/swipe` 只有单点协议，多点触控需 `sendevent`（设备相关、脆弱）或接管 scrcpy 控制通道（socket 协议解析，大工程，列为后续）。但**滚轮滚动有务实路径**：scrcpy 原生窗口滚轮转发天然工作，唯一缺口是 **overlay 激活时滚轮被 overlay 拦截**——本项把这个缺口补上：overlay 把 wheel 转成设备单指滚动。
 - **实现（前端）**：`OverlayApp` 加 `onScroll` 回调 + SVG `onWheel`（deltaY>0 → down，否则 up；React onWheel 是 passive listener，`preventDefault` 无效且 overlay 窗口无滚动内容、无需阻止默认——去掉避免 console 报错）；`main.tsx` `scroll()` → `inject_device_swipe`（屏幕中轴 x=dw/2，down：dh*0.35→dh*0.65，up 反向，250ms——单指 swipe 模拟滚动）；提示文字更新（激光/白板均标注「滚轮滚动手机屏幕」）。
 - **验证**：vitest **181/181**（+1：wheel down/up 方向转发）；build exit 0；Playwright 走查 overlay laser：`mouse.wheel(±120)` → mock 捕获 `inject_device_swipe {x1:540,y1:840,x2:540,y2:1560,250}` 与反向（=dw/2、dh*0.35/0.65 正确），**0 console 错误**。
 - **真机验收**：滚动手势在设备上的滚动速度/幅度是否自然（250ms、0.3 屏高）——待用户真机，如实标注。
-- **状态**：代码落地 main 本地，**未发版**；**真机未验**。双指捏合**如实不提供**（adb 单点限制），未留假入口。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；真机未验——发版文档已如实标注。双指捏合**如实不提供**（adb 单点限制），未留假入口。
 
 ## X10-194 Windows/Linux 窗口定位（投屏演示增强 · 阶段3，三平台齐备）（2026-12-01 深夜）
 - **范围**：把窗口定位基础设施从「仅 macOS」扩到三平台——Windows user32 `EnumWindows`/`GetWindowRect`/`GetWindowTextW`/`GetWindowThreadProcessId`/`IsWindowVisible` 枚举 + `SetWindowPos`（HWND_TOP，NOSIZE/NOZORDER/NOACTIVATE）移动；Linux `xdotool` 命令行（search --onlyvisible --name '' → 逐窗口 getwindowpid/getwindowgeometry --shell/getwindowname + `windowmove`），未安装或失败 fail-closed 返回空/明确提示。`arrange_mirror_windows` 的 cfg(not(macos)) 分支从「返回不支持 note」改为真实网格排列。
 - **验证纪律（v0.4.7 元教训的跨平台版）**：发现本地 cargo 是 **Homebrew 版**（`/usr/local/bin/cargo`，看不到 rustup 装的 target；且 PATH 里 Homebrew rustc 抢先）——改用 `~/.rustup/toolchains/stable-*/bin/cargo` + PATH 覆盖拿到真实编译器原文。全工程交叉 check 因 **ring 的 C 代码无 MSVC 交叉 C 编译器**不可行 → 用 **隔离 scratch crate**（/tmp/xcheck，`#[path]` 直接挂 window_locate.rs + windows-sys/serde）对两个 target 各做 `cargo check`：**x86_64-pc-windows-msvc 与 x86_64-unknown-linux-gnu 均 0 错误**（Win32 unsafe 回调/指针往返全过类型检查）。Linux 解析纯函数 4 项单测由 CI 的 ubuntu verify job 真跑（296/296 预期）。macOS 本机 cargo test 292/292、clippy 干净、vitest 181/181、build exit 0。
 - **依赖**：windows-sys 0.59 仅 Windows target（与 tauri 间接依赖同版本，只扩 Win32_Foundation + Win32_UI_WindowsAndMessaging 两个 feature，Cargo.lock +1 行）。
 - **真实状态**：Windows `window_id` 无稳定等价物如实置 0（过滤走 owner_pid）；Linux 坐标为 X11 逻辑坐标、Wayland 仅 XWayland；**运行时行为（枚举到的窗口几何、移动是否生效）需 Windows/Linux 真机**，验收清单新增 C3。前端三处文案同步为三平台实况（macOS 辅助功能 / Windows 免配 / Linux xdotool）。
-- **状态**：代码落地 main 本地，**未发版**；**Windows/Linux 真机未验**（CI 四平台构建会真编译）。
+- **状态**：✅ 已随 v0.4.55-beta 发版（2026-12-02）；Windows/Linux 真机未验（发版 CI 四平台构建会真编译）——发版文档已如实标注。
