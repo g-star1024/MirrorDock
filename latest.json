@@ -1,23 +1,23 @@
 {
-  "version": "0.4.56",
-  "notes": "## 修复\n\n- **相册宫格文件名整行铺开（长期反复问题）**：本机新版 macOS WKWebView 在「flex 交叉轴拉伸」这条布局路径上有回归——文件名截断规则（省略号/单行/隐藏溢出）自 v0.4.40 起就在产物里且在 Chromium、WebKit 双引擎实测正常，但真机仍整行铺开。v0.4.56 改为**不依赖该机制的双保险**：文件名显式限定宽度（`width:100%` 直接解析为卡片内容宽）+ 卡片级 `overflow:hidden` 兜底裁剪，任何引擎下文件名都不会再画出自己的卡片。\n\n## 真实状态说明\n\n- 本版为纯 CSS 修复（`src/App.css` 两处），零 TS/Rust 改动；vitest 181/181 通过。\n- 修复已在 Chromium 与 WebKit（与 WKWebView 同引擎）用真实客户端产物驱动相册页复验：每个长文件名都在各自卡片内截断并显示省略号。\n- 请**完全退出并重启 MirrorDock** 后查看相册页。若仍出现整行铺开，请截图反馈——下一步将改用 JS 截断（强制按字符截断）兜底。",
-  "pub_date": "2026-12-02T04:55:56Z",
+  "version": "0.4.57",
+  "notes": "## 修复\n\n- **英文界面残留中文（i18n 补齐）**：以真实客户端产物遍历 20 个视图实测，英文模式下原有 **77 条中文残留**。根因两类：①通用缺陷——带尾随空格的文本节点（如「镜像窗口 」）无法与词典精确匹配，虽然词条早已存在；②v0.4.55/56 新增的投屏演示、相册视图切换、设备信息、主题名等文案未入词典。本版修复词典查询的空白处理，并补齐全部缺口词条。\n\n## 真实状态说明\n\n- 纯前端改动（`src/i18n.ts` + `src/i18n.test.ts`），不涉及连接、镜像、传输、授权与设备侧行为；未翻译内容仍保持中文，不伪造译文。\n- 修复后在真实产物上复扫 20 个视图：**0 条中文残留、0 页面错误**；i18n 16/16、全量 182/182 通过。\n- 英文切换入口：设置 → 通用 → 界面语言 → English；偏好只保存在本机。",
+  "pub_date": "2026-12-09T09:38:01Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXo1TCtrVGM1WktXSm5CazNWVWVCUjB2WlFZVlVKb2ZlWlpnM05mM0tZcWQzQnV2VllFd1ZRQVlFZGhRSzdyZjZEUkUreTFZR3lYWE9BaGZMZTRscGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTg2NjA3CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjU2CmZUOHAyRmlzK0ZiNVhUZ1lUQmx5T1NDeTRydWltREgycmhxVUF2Q3VERzFPS1dUK1BMNm9OYUt2eUxPbXpXVnhXRmFVenk4T0dLZDdTUUxWVXJrakRnPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.56-beta/MirrorDock_0.4.56_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTFEYUdJUy9oWmVpNDdWa3p5WFBJYlpDSkhOaHVpVzVLOXZLUWRtVTJjTVVOSVVlcVFXYTc5WmFRdkdWWFZORmdEWVYvdHV4a3NzOTl1azZtaXpLUHdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA4OTYwCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjU3CmZDZUVGVDBEa1RNbUwvV0pYMVJvRVFrbU9CMVBOaVNIRXpvZzdTQzkvVjMxMitFam1sajlVMTkrdU1lVWFuSUpKaU4xSnU2R2Fma2N1cjdhY09JbUNnPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.57-beta/MirrorDock_0.4.57_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaStoU3lMOGxrcWdnLzhJSTFhQ3lrRXlGNXN2cmR6c1ZlNklmTU5rdnNlWWtNd1pjQ1BYcDlKc2x5UVphMkUydS8rTWJEY1ZiVGFRckxIbVJjVGZLM1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTg3Mjk4CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjU2CkdCdTluaytDdHZEMDhxSE1XcHJ4MURIVWtROXRQcmNFUHkzTlpoRU9WL2dPR1kybXhaa3BTalRYU3J3enpER1AyOTdYNk1vZ252UDZBaFZzVnVXakRBPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.56-beta/MirrorDock_0.4.56_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXllQlNmUkJRSkRNMUdHb3U4QmRiemRCeU9BMFBuZTZwRSs0ZmVaUVRWbWw2NWpHc0pMZmRGWEtSSUFDeXp5ek8yeENEbkp3T0tmUW55bWhBTzFVelFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA5MDI4CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjU3CmxOTlZSY0JqclYvUGlMODlaeUFRQjZkeElsVy96Y1ZFelZhNmZrREMxemd6NTJ4bENCRWlRb2ZNemVLcHlLakFlV2VvR0hKWGRLYWdERk5vcjRhRUNnPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.57-beta/MirrorDock_0.4.57_x64.app.tar.gz"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXdGQVdrZFFuWlk5VlNVdGQ3ZmZsUmxqVSs2WXdDNU9IK3JPZVBQVW0wODY2ZWVlNGJ5THVTZDd4NVkwRkNFRVMrVDY1c081YWFPZjllQjZOVHByeXd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTg2ODc2CWZpbGU6TWlycm9yRG9ja18wLjQuNTZfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNTYKcld4QW5tc2VQdVhLc3ZqTDUrWmtXeVFXQllBSU1ueHdXMmw0YzlPT3BXZkZjNXBucDJrcUl6b2R6ZG1JQ1dudk5vZlpsamNuVlFZeWpFdkNuQVc3Q0E9PQo=",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.56-beta/MirrorDock_0.4.56_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTB2NHBjV2xzcDlXZVJrSFlpb1RZUUlqL0F6VDR5M0JLYmh1cDZjVmtORXZUZXRHbUFLNENnS2tlTUVVdkM1aWRyMjVhTFl1VTIwR0dGTzRwMGc0ZVFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA5MDE3CWZpbGU6TWlycm9yRG9ja18wLjQuNTdfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNTcKWk1qN08xUjh5MVg5MTRVR3BnVFVCSUtmQW1GVG1GRS9CMTdCMW52b2RMcnFrYkovdnBPT3F6YlpqLzNIdGl4K1RCRklMaXBNOHhPMnBQM3J5L0x1RGc9PQo=",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.57-beta/MirrorDock_0.4.57_amd64.AppImage"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXpna1lHU2pldVVvbnhoYkJyMklucHVVVDMxTjlJUzNQekp2Q0dOOTFrSmRTNytiVGlDdU9iNzh5aG9tZ20wVnlQQnNPb05semp2ekV0OXh5dHVpcXdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTg2ODY1CWZpbGU6TWlycm9yRG9ja18wLjQuNTZfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC41NgpRajQwdVdRNDJiU3NxMHQ2N1BiS25FUlYrVEtITXBlK1pWV08zWU4yK3FVU1NvVGZIWVorVjFGR2VWWkVEMUFldGIrS0hCOVlXcGd1cjdJZWU2Q29EZz09Cg==",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.56-beta/MirrorDock_0.4.56_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXoycVUvS1ZmQXVxLzZ0SWRmRlNWd1Bsb0hCZ1FRV0ZVdkhQUXhUSGNEeHVKaU1hUE11ZE44SmgxTTczd2F2M2dHZW1YYzBmVFRmeHZ1UFFxK1luWmdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA5MDMyCWZpbGU6TWlycm9yRG9ja18wLjQuNTdfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC41NwpjK2ZBNklKajBCVXpVMUswZlJLSUxUVjZaeHBtakxlNG80N2VFYXd6UUlsZW8weWJ3MUdqTG5MclFuOUxJQ1I3VE1NdEVQRkZwVFRTbWxsR0JyR0ZEZz09Cg==",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.57-beta/MirrorDock_0.4.57_x64-setup.exe"
     }
   }
 }
