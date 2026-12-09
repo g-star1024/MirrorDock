@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "mirrordock"
-version = "0.4.56"
+version = "0.4.57"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
