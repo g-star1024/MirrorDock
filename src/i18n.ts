@@ -1320,6 +1320,51 @@ const EN_EXTRA_10: Record<string, string> = {
 };
 Object.assign(EN, EN_EXTRA_10);
 
+/** X10-177：v0.4.55/56 投屏演示、相册视图切换、设备信息新增文案 + 实测残留补齐。 */
+const EN_EXTRA_11: Record<string, string> = {
+  // 投屏演示（X10-186~194）
+  "开启手机麦克风采集": "Enable phone microphone capture",
+  "关闭手机麦克风采集": "Disable phone microphone capture",
+  "激光笔": "Laser pointer",
+  "白板标注": "Whiteboard annotation",
+  "白板": "Whiteboard",
+  "关闭激光笔": "Turn off laser pointer",
+  "关闭白板": "Turn off whiteboard",
+  "全部排列": "Arrange all",
+  "演示文稿": "Presentation deck",
+  "添加文件": "Add files",
+  "把演示用的图片 / PDF 加入列表；投屏时点「投屏到手机」，文件会被推到手机并在手机上打开，镜像窗口随之显示（再点一下「开始演示」即可全屏投到投影仪）。列表只保存在本机。":
+    "Add images / PDFs to the list. During a presentation, click Cast to phone: the file is pushed to the phone and opened there, and the mirror window follows. Click Start presentation again for fullscreen on a projector. The list is stored only on this computer.",
+  "还没有演示文件；点「添加文件」选择图片或 PDF。": "No presentation files yet; click Add files to choose images or PDFs.",
+  "演示增强": "Presentation enhancements",
+  "未开启": "Off",
+  "激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空（「注入」开关默认关闭，开启后笔画以触摸轨迹同步到手机）；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。窗口移动权限：macOS 需「辅助功能」（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock）；Windows 无需额外权限；Linux 需安装 xdotool（Wayland 下仅对 XWayland 窗口有效）。":
+    "The laser pointer shows a follow dot on the mirror window; the whiteboard draws arrows / rectangles / circles with undo and clear (Injection is off by default — when enabled, strokes are sent to the phone as touch trails). Arrange all aligns several devices' mirror windows in a grid on the main screen. Window-moving permission: macOS needs Accessibility (System Settings → Privacy & Security → Accessibility → check MirrorDock); Windows needs no extra setup; Linux needs xdotool (XWayland windows only under Wayland).",
+  "画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。窗口移动：macOS 需「辅助功能」权限，Linux 需 xdotool，Windows 无需额外配置（见演示指南），不伪装。":
+    "Cast the display fullscreen to an external monitor; enable the phone microphone, manage a presentation deck and cast slides one by one, overlay a laser pointer / whiteboard on the mirror window, and arrange multiple mirror windows in a grid. Window moving: macOS needs Accessibility, Linux needs xdotool, Windows needs no extra setup (see the presentation guide). No fake capabilities.",
+  "投屏到手机": "Cast to phone",
+  "投屏中…": "Casting…",
+  "预览": "Preview",
+  "移除": "Remove",
+  "最近一次排列：": "Last arrangement: ",
+  "叠加层操作": "Overlay controls",
+  // 设备信息 / 相册 / 文件视图
+  "刷新设备信息": "Refresh device info",
+  "无法预览": "Preview unavailable",
+  "空或已损坏": "empty or corrupted",
+  "列表": "List",
+  "宫格": "Grid",
+  "视图切换": "Switch view",
+  "视图模式": "View mode",
+  "加载更多（还有 ": "Load more (",
+  // 数字与单位分处不同文本节点时的裸单位（精确匹配，不碰用户数据）
+  "台": "devices",
+  "张": "slides",
+  "项": "items",
+  "条": "items",
+};
+Object.assign(EN, EN_EXTRA_11);
+
 /**
  * 只在前缀位置替换的复合 UI 模板（含动态值，整段无法精确匹配）。
  * 刻意不做全文子串替换——设备名、文件名等用户数据可能恰好含常用中文词，
@@ -1339,7 +1384,7 @@ const PHRASES: Record<string, string> = {
   "）决定，镜像画面不会中断。MP4 保存在本机视频目录。":
     ") without interrupting the mirror. MP4s are saved in your local Videos folder.",
   "不再镜像手机现有屏幕，而是在手机上创建一块独立虚拟屏幕：电脑上全屏看视频、写笔记，手机上回微信也不打断画面。需要 Android 10+，手机端会弹出「显示在其他应用上层」的确认。与摄像头画面":
-    "Instead of mirroring the phone's current screen, create a separate virtual display: watch videos or take notes fullscreen on the computer while the phone stays usable. Requires Android 10+; the phone will ask to allow display over other apps. Mutually exclusive with the camera feed.",
+    "Instead of mirroring the phone's current screen, create a separate virtual display: watch videos or take notes fullscreen on the computer while the phone stays usable. Requires Android 10+; the phone will ask to allow display over other apps. Mutually exclusive with the camera feed",
   "实测部分机型（如小米/MIUI）的桌面不在虚拟屏上显示（会得到白屏/黑屏）；下拉按应用名称选择（例如「浏览器」），也可以直接填包名如 com.android.browser。留空则显示系统":
     "On some phones (e.g. Xiaomi / MIUI) the launcher does not appear in the virtual display (white or black screen). Pick an app by name (e.g. Browser) or type a package such as com.android.browser. Leave empty to show the system ",
   "当前没有检测到任何设备。下面两项会作为":
@@ -1432,10 +1477,40 @@ const PHRASES: Record<string, string> = {
   // X10-175 运行日志：动态值前缀（日志目录路径/刷新结果）。
   "日志目录：": "Log folder: ",
   "日志目录已刷新：": "Log folder refreshed: ",
+  // X10-177：实测残留的动态模板前缀
+  "已读取 ": "Read in ",
+  "媒体库 ": "Media library ",
+  "叠加层：": "Overlay: ",
 };
 const PHRASE_KEYS = Object.keys(PHRASES).sort((a, b) => b.length - a.length);
 /** 只做整段/片段精确替换的安全词（不会出现在用户数据里）。 */
 const INLINE: Record<string, string> = {
+  // X10-177 实测残留：设备状态 / 计数 / 混合英文模板中的中文片段（按插入顺序，先具体后通用）
+  "与桌面模式互斥，更改后重启会话生效。": "Mutually exclusive with desktop mode; changes take effect after the session restarts.",
+  "互斥，更改后重启会话生效。": "; changes take effect after the session restarts.",
+  "（已就绪）": " (ready)",
+  " 项）": " items)",
+  " 项": " items",
+  " 张": " slides",
+  " · 首图 ": " · first image ",
+  "未充电": "Not charging",
+  " Android 设备": " Android device",
+  "云鲸 Soft Light": "Soft Light",
+  "深空 Midnight": "Midnight",
+  "磁贴 Prism": "Prism",
+  "留白 Paper": "Paper",
+  "玻璃 Aurora": "Aurora",
+  "重新检查": "Recheck",
+  "恢复默认": "Restore defaults",
+  "复制诊断摘要": "Copy diagnostic summary",
+  "开始镜像": "Start mirroring",
+  "开始演示": "Start presentation",
+  "打开键盘设置（手机屏）": "Open keyboard settings (phone screen)",
+  "添加计划": "Add plan",
+  "开始回放": "Start replay",
+  "刷新设备信息": "Refresh device info",
+  "视图切换": "Switch view",
+  "视图模式": "View mode",
   "）未能在虚拟屏上启动，桌面模式窗口可能保持空白。建议关闭该设备的「桌面模式」改用普通镜像，或换用兼容的应用（部分游戏/应用有虚拟屏限制）。": ") failed to start on the virtual display; the desktop-mode window may stay blank. Consider turning off Desktop mode for this device and using normal mirroring, or use a compatible app (some games/apps have virtual-display limits).",
   "）。端口在扫码配对时才会交给手机：手机上若提示「没有可直连的电脑」，请在手机上重新扫一次码。": "). The port is only handed to the phone during QR pairing: if the phone says “No directly reachable computer”, scan the code again on the phone.",
   " 个 APK 加入批量安装队列；到「批量安装」页选择手机后点「开始批量安装」。": " APK(s) to the batch-install queue. Choose the phone on the Batch install page, then click Start batch install.",
@@ -1536,9 +1611,15 @@ export function translateText(text: string): string {
   if (!text || !/[一-龥]/.test(text)) return text;
   const cached = translateCache.get(text);
   if (cached !== undefined) return cached;
-  let out = text;
-  if (EN[text] !== undefined) {
-    out = EN[text];
+  // X10-177：JSX 里「标题文字 + 空格 + 徽标 span」会形成带尾随空格的文本节点
+  // （实测「镜像窗口 」「按设备设置 · 桌面模式 」），旧逻辑拿整段查词典精确匹配
+  // 必然失败。按 trim 后的核心查词典，前后空白原样保留，不改动布局。
+  const core = text.trim();
+  const leading = text.slice(0, text.indexOf(core));
+  const trailing = text.slice(text.indexOf(core) + core.length);
+  let out = core;
+  if (EN[core] !== undefined) {
+    out = EN[core];
   } else {
     for (const key of PHRASE_KEYS) {
       if (out.startsWith(key)) {
@@ -1550,6 +1631,7 @@ export function translateText(text: string): string {
       if (out.includes(key)) out = out.split(key).join(value);
     }
   }
+  out = leading + out + trailing;
   translateCache.set(text, out);
   return out;
 }

@@ -235,6 +235,36 @@ describe("interface language", () => {
     expect(translateText("（读取中…）")).toBe(" (loading…)");
   });
 
+  it("X10-177: trailing whitespace, mixed templates and new presentation strings", () => {
+    // 实测残留：JSX「标题 + 空格 + 徽标 span」文本节点带尾随空格，旧逻辑精确匹配失败。
+    expect(translateText("镜像窗口 ")).toBe("Mirror window ");
+    expect(translateText("按设备设置 · 桌面模式 ")).toBe("Per-device settings · desktop mode ");
+    expect(translateText("版本与授权 ")).toBe("Version & license ");
+    // 动态值模板：设备名 / 计数 / 英文前缀里的中文片段。
+    expect(translateText("Redmi M2104K10AC（已就绪）")).toBe("Redmi M2104K10AC (ready)");
+    expect(translateText("Page actions: 开始演示")).toBe("Page actions: Start presentation");
+    expect(translateText("12 项")).toBe("12 items");
+    expect(translateText("3 张")).toBe("3 slides");
+    expect(translateText("媒体库 0.5s · 首图 0.1s")).toBe("Media library 0.5s · first image 0.1s");
+    expect(translateText("Theme · 云鲸 Soft Light")).toBe("Theme · Soft Light");
+    expect(translateText("Battery 72% · 未充电 · 32.0°C")).toBe("Battery 72% · Not charging · 32.0°C");
+    expect(translateText("已读取 0.0s")).toBe("Read in 0.0s");
+    // 长段落：PHRASES 前缀 + INLINE 尾巴拼接后不得残留中文。
+    const long = "不再镜像手机现有屏幕，而是在手机上创建一块独立虚拟屏幕：电脑上全屏看视频、写笔记，手机上回微信也不打断画面。需要 Android 10+，手机端会弹出「显示在其他应用上层」的确认。与摄像头画面互斥，更改后重启会话生效。";
+    expect(/[一-龥]/.test(translateText(long))).toBe(false);
+    // 投屏演示新增词条（X10-186~194）。
+    expect(translateText("演示增强")).toBe("Presentation enhancements");
+    expect(translateText("激光笔")).toBe("Laser pointer");
+    expect(translateText("全部排列")).toBe("Arrange all");
+    expect(translateText("无法预览")).toBe("Preview unavailable");
+    expect(translateText("空或已损坏")).toBe("empty or corrupted");
+    expect(translateText("视图切换")).toBe("Switch view");
+    // 数字与单位分处不同文本节点
+    expect(translateText("项")).toBe("items");
+    expect(translateText("张")).toBe("slides");
+    expect(translateText("台")).toBe("devices");
+  });
+
   it("INLINE/PHRASES contain no JS-template-polluted keys (X10-175 防回归)", () => {
     // X10-174 的候选提取曾把含 `${... ? "` 的 JS 模板代码段误当文案写进词典，
     // 成为永不匹配的死条目。此处静态断言防复发：词典键不得含 `${`。

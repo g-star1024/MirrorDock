@@ -1992,3 +1992,13 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **修复（X10-195 双保险，不再依赖 stretch）**：①`.gallery-thumb` 加 `overflow: hidden`（卡级兜底裁剪，无论内部 span 盒算成多宽都画不出卡片）；②`.gallery-thumb-name` 加显式 `width: 100%; max-width: 100%; min-width: 0`（百分比宽直接解析为按钮内容盒宽，绕过 stretch）。改 `src/App.css` 两处，零 TS/Rust 改动。
 - **验证**：vite build exit 0（新 CSS hash Dcg6fFeA）；真实 dist UI + stub 双引擎复验：nameW=129/scrollW=316、nameInsideBtn=true、卡片无溢出（btnSW=btnW），WebKit/Chromium 截图均逐卡截断带省略号（fix-webkit.png / fix-chromium.png）；vitest **181/181**。
 - **状态**：✅ 已随 v0.4.56-beta 发版（2026-12-02，Release id `465833758`、34 assets 全齐、latest.json=0.4.56、tag→`f70b828`、CI run `46810970299` success）；**待用户重启客户端后真机确认**——若本版仍铺开，说明本机 WKWebView 回归超出 CSS 可覆盖范围，下一步改 JS 截断（mid-ellipsis）方案。
+
+## X10-196 i18n 英文版补齐（v0.4.55/56 新增文案 + 尾随空格通用缺陷）（2026-12-09）
+- **背景**：开发序列遗留项「i18n 英文版」。词典机制已成熟（X10-160/168/174/175/176），但 X10-186~195 投屏演示/相册视图切换/设备信息等新增文案未补；此前多次「补词条」未根除残留。
+- **实测基准（不猜）**：用真实 dist JS+CSS + Tauri bridge stub 在 Chromium 驱动英文模式遍历全部 20 个视图（每视图独立页面，0 pageerror），采集文本节点与 aria/title/placeholder/alt 中的 CJK → **77 条唯一残留**。
+- **根因（系统性与词条性两类）**：
+  1. **通用缺陷**：JSX「标题 + 空格 + 徽标 span」产生带尾随空格的文本节点（实测 `"镜像窗口 "`、`"按设备设置 · 桌面模式 "`、`"版本与授权 "`），`translateText` 拿未 trim 的整段查 EN 精确匹配必然失败——词典里其实早有这些条目。「改了无数次」同类问题的机制根因。
+  2. **词条缺口**：X10-186~194 投屏演示（激光笔/白板/注入/全部排列/演示文稿/麦克风）、X10-185 相册宫格、X10-180 文件视图切换、设备信息状态模板、5 套主题名、`Page actions:` 前缀动作、动态计数单位等未入词典。
+- **修复**：①`translateText` 按 `trim()` 核心查词典并原样保留前后空白（一处通用修复覆盖所有尾空格节点）；②新增 `EN_EXTRA_11` 精确词条 + PHRASES 前缀（已读取/媒体库/叠加层）+ INLINE 安全片段（`（已就绪）`、计数 项/张/台/条、主题名、Page actions 动作名、桌面模式互斥尾巴）；PHRASES 里桌面模式长句去掉句尾句号以便与 INLINE 尾巴拼接。
+- **验证**：i18n **16/16**（新增 1 例覆盖尾空格/混合模板/长段落/新增词条/裸单位）；**反向验证**：完全移除 trim 修复 → 测试红（`expected '镜像窗口 ' to be 'Mirror window '`），恢复 → 绿；全量 vitest **182/182**（连续两次复跑；首次运行曾见 2 例偶发失败，复跑未复现）；`pnpm build` exit 0；真实产物复扫 20 视图：77 → 6（裸单位）→ **0 条 CJK 残留、0 页面错误**。
+- **状态**：代码已 commit，**待用户拍板是否立即发 v0.4.57-beta**（延续「先建议+理由、用户拍版」协作偏好）。
