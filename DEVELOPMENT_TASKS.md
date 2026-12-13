@@ -2010,4 +2010,13 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **数据竞态与性能**：修复开启「本机保留通知」后挂载空列表覆盖旧记录的 hydration 竞态；相册缩略图请求去重并限制并发，以请求代次和设备序列号隔离旧响应，切换设备不再显示上一台手机相册；会话/录制及锁屏轮询改快照比较、页面隐藏暂停；应用与相册过滤改 `useMemo`；移除设备事件 effect 中重复的首次 ADB 检查。
 - **验证证据**：`pnpm build` 通过；`pnpm vitest run` 10 个测试文件、**184/184** 通过（最终全量无并发运行）；真实 dist + Tauri bridge 浏览器夹具验证角标 16×16、滚动恢复、通知持久化、缩略图去重、五套主题及 1440/1024/390/360px 无页面级横向溢出，控制台零异常。本轮未改 Rust，Rust 测试由发版 CI 执行。
 - **未验证面**：未连接真实 Android 设备，ADB 授权、USB/Wi-Fi 镜像、录制收尾、文件传输与安装仍待真机冒烟；本机安装后的实际交互另行记录。
-- **发布状态**：待提交并发布 `v0.4.58-beta`；Release 资产与 `latest.json` 核验后另记发布证据。
+- **发布状态**：功能提交 `8ddfe36`、版本提交 `d76eb42` 已推送；`v0.4.58-beta` 指向 `d76eb42`。发布前 `cargo audit` 发现 19 条漏洞公告，标签 CI run `49136448591` 已取消（cancelled），GitHub Release 查询为 Not Found；该 tag 保留用于追踪，不移动、不删除，完整修复转入 X10-198 / `v0.4.59-beta`。
+- **本机安装**：2026-12-14 曾安装未签名 macOS x64 `0.4.58`，Info.plist 与页脚版本均确认，主程序 SHA-256 与构建产物一致，进程和窗口正常；该版本不是正式 Release 资产，随后由 X10-198 的 0.4.59 替代。
+
+## X10-198 发布前依赖安全修复与 0.4.59（2026-12-14）
+- **触发证据**：对 X10-197 的 `src-tauri/Cargo.lock` 执行 `cargo audit`，扫描 565 个 crate，发现 19 条漏洞公告；其中 `zip 4.6.1` 含 9.1 critical / 7.5 high 解压公告，另有 `crypto-bigint 0.5.5`、`curve25519-dalek 4.1.3`、`rustls 0.23.45`、`serde_json 1.0.151`、`url 2.5.8` 等。依赖差异确认这些版本在 0.4.57 已存在，并非 X10-197 新增；RustSec 新公告使旧的“零漏洞”结论失效。
+- **更新器裁剪**：`tauri-plugin-updater` 保持 2.13.1、关闭 default features，仅启用 `rustls-tls` 与 `system-proxy`，移除 `zip 4.6.1`。已核对当前 `latest.json` 产物：Windows 原始 exe、macOS `.app.tar.gz`、Linux AppImage 均走独立路径；不承诺继续支持 Tauri v1 ZIP 或旧 AppImage tar.gz 更新包。
+- **密码学与补丁升级**：`p256` 0.13→0.14、`pkcs8` 0.10→0.11、`ed25519-dalek` 2→3；同步必要的 `elliptic-curve`、`ecdsa`、`signature`、`crypto-bigint 0.7.12`、`curve25519-dalek 5.1.0`。`serde_json`→1.0.157、`rustls`→0.23.46、`rustls-webpki`→0.103.16、`url`→2.5.9、`cookie`→0.18.3、`webpki-root-certs`→1.0.10；共享 `md-core` 根锁文件同步 `rustls`、`serde_json`、`url`、`webpki-roots` 等修复。Tauri 主框架未做全量升级。
+- **审计结果**：`cargo audit --file src-tauri/Cargo.lock` 与 `cargo audit --file Cargo.lock` 均退出 0、**0 vulnerabilities**。桌面仍有 chrono/proc-macro-error/zbus 系列 unmaintained、glib/rustix/tokio unsound 及若干 yanked 警告；根工作区有 chrono/tokio/yanked 警告。上述不是本次新增漏洞，也不等于全部风险清零，后续随上游升级继续处理。`pnpm audit --prod`：No known vulnerabilities found。
+- **验证**：`cargo check --manifest-path src-tauri/Cargo.toml --all-targets` 通过；共享 `cargo test --workspace --all-targets` 通过，NAS/md-core **42/42**；桌面 `cargo test --manifest-path src-tauri/Cargo.toml --all-targets` 通过，**292/292**，含 `embedded_beta_license_verifies_with_embedded_key`、`license_rejects_tampered_payload`、`activation_rejects_foreign_signed_license_before_writing_store`、`der_encoded_signature_is_accepted` 与 `pairing_session_end_to_end`。前端沿用 X10-197 的浏览器夹具证据，版本提交前再跑全量测试与生产构建。
+- **发布状态**：待桌面测试、提交、`v0.4.59-beta` 推送及 Release / latest.json 核验；未核验前不得写“已发布完成”。

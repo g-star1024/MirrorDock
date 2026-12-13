@@ -1,6 +1,6 @@
 [package]
 name = "mirrordock"
-version = "0.4.58"
+version = "0.4.59"
 description = "Local-first Android desktop mirroring"
 authors = ["MirrorDock"]
 edition = "2021"
@@ -30,7 +30,9 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
 # 应用内自动更新（X10-47，用户拍板「直接全自动更新」）：检查 GitHub Release 上的
 # latest.json → 下载 → 验签（公钥编译进二进制）→ 安装 → 重启。无需证书与预算。
-tauri-plugin-updater = "2"
+# 关闭默认 zip：当前 latest.json 使用原始 NSIS exe / AppImage 与 macOS tar.gz，
+# 不需要 Tauri v1 的 ZIP 更新包及 Linux AppImage tar.gz 兼容路径（X10-198）。
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # X10-113：共享核心库（设备发现/结构化错误/伴侣配对/Base32）。
 # 与 NAS 端共用同一份判定逻辑，避免两端实现漂移。
 md-core = { path = "../crates/md-core" }
@@ -39,7 +41,7 @@ serde_json = "1"
 
 # 许可证签名验证（R3-01）：ed25519 公钥编译进二进制，私钥永不出内部环境。
 # 只用 verify 与显式 from_bytes，不引入随机数与网络功能。
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 
 # C4-01 伴侣 App 同网加密会话 POC：TLS 1.3 服务端 + 自签证书出带指纹校验。
 # ring 提供者（与 rcgen 对齐）；仅监听一次配对连接，不做常驻服务。
@@ -53,9 +55,9 @@ sha2 = "0.10"
 getrandom = "0.2"
 # M4-1 配对互信：验证伴侣 App 的 ECDSA P-256 挑战签名（Keystore 端 SHA256withECDSA 输出 DER）。
 # 默认特性含 std/arithmetic/ecdsa/pkcs8——关默认会砍掉签名运算能力。
-p256 = "0.13"
+p256 = "0.14"
 # trait 来源（p256 内部用同版本；EncodePublicKey/DecodePublicKey 从这里拿）。
-pkcs8 = { version = "0.10", default-features = false, features = ["std", "alloc"] }
+pkcs8 = { version = "0.11", default-features = false, features = ["std", "alloc"] }
 
 # 仅 Unix：向镜像子进程发送 SIGTERM 做优雅结束（强杀会让录制中的 MP4 缺 moov
 # 索引而无法播放，已在真机实验证实）。Windows 的 TerminateProcess 无对应机制，
