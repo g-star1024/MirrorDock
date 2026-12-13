@@ -623,6 +623,48 @@ describe("App rendering", () => {
     expect(screen.getByText("在电脑上安心使用手机")).toBeInTheDocument();
   });
 
+  it("resets_scroll_on_view_entry_and_restores_it_when_returning", async () => {
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const scroll = document.querySelector<HTMLElement>(".main-area");
+    expect(scroll).not.toBeNull();
+    if (!scroll) return;
+    let storedTop = 640;
+    Object.defineProperty(scroll, "scrollTop", {
+      configurable: true,
+      get: () => storedTop,
+      set: (value) => { storedTop = value; },
+    });
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "应用管理" }));
+    await screen.findByRole("heading", { name: "应用管理" });
+    storedTop = 640;
+    fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
+    await screen.findByRole("heading", { name: "设置" });
+    await waitFor(() => expect(storedTop).toBe(0));
+
+    storedTop = 280;
+    fireEvent.click(within(sidebar).getByRole("button", { name: "应用管理" }));
+    await waitFor(() => expect(storedTop).toBe(640));
+  });
+
+  it("keeps_a_compact_count_badge_for_collapsed_notification_navigation", async () => {
+    localStorage.setItem("mirrordock.notifyKeep", "1");
+    localStorage.setItem("mirrordock.notifyLog", JSON.stringify(Array.from({ length: 50 }, (_, index) => ({
+      pkg: "com.example", app: "Example", title: `通知 ${index}`, text: "内容", posted: index, key: `n-${index}`,
+    }))));
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const notifyButton = await within(sidebar).findByRole("button", { name: /50 条通知/ });
+    const badge = within(notifyButton).getByText("50");
+    expect(badge).toHaveClass("nav-count");
+    expect(badge).toHaveAttribute("aria-label", "50 条通知");
+    expect(JSON.parse(localStorage.getItem("mirrordock.notifyLog") ?? "[]")).toHaveLength(50);
+    fireEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    expect(document.querySelector(".app-shell")).toHaveClass("rail-collapsed");
+    expect(within(notifyButton).getByText("50")).toBe(badge);
+  });
+
   it("switches_i4_style_function_views_and_keeps_unimplemented_capabilities_honest", async () => {
     render(<App />);
     // X10-153：侧栏改为重构预览结构（side-scroll 内多组静态导航），用侧栏 aside 作用域。

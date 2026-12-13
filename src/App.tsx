@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { AppSelect } from "./AppSelect";
 import {
   ASSISTANT_GROUPS,
@@ -1200,13 +1200,32 @@ function App() {
     logEvent("info", `railCollapsed: ${railCollapsed ? "collapsed" : "expanded"}`);
   }, [railCollapsed]);
 
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const viewScrollPositions = useRef(new Map<AssistantViewKey, number>());
+  const scrollViewRef = useRef<AssistantViewKey>(view);
+
   function openView(next: AssistantViewKey) {
+    const scroll = mainScrollRef.current;
+    if (next === view) {
+      // 同一页面的重复点击只回到顶部，不清空用户正在使用的筛选条件。
+      viewScrollPositions.current.set(view, 0);
+      scroll?.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+    // 必须在 setView 前保存旧页；渲染后容器 scrollTop 可能已被浏览器钳制或重置。
+    if (scroll) viewScrollPositions.current.set(view, scroll.scrollTop);
     setView(next);
     setViewFilter("");
     setTab(tabForAssistantView(next));
-    // X10-175：记录视图切换，便于日志定位「点击侧边栏分类无反应」。
     logEvent("info", `openView: ${next}`);
   }
+
+  useLayoutEffect(() => {
+    const scroll = mainScrollRef.current;
+    if (!scroll || scrollViewRef.current === view) return;
+    scroll.scrollTop = viewScrollPositions.current.get(view) ?? 0;
+    scrollViewRef.current = view;
+  }, [view]);
 
   // X10-127：主题只影响本机视觉，切换后立即写入 DOM 与 localStorage。
   useEffect(() => {
@@ -1328,7 +1347,21 @@ function App() {
   // 几十个 adb pull 同时进行会卡顿 UI；限 4 个在飞，其余按序执行，不阻塞交互。
   const GALLERY_PREVIEW_CONCURRENCY = 6;
   const galleryPreviewQueueRef = useRef<string[]>([]);
+  const galleryPreviewQueuedRef = useRef(new Set<string>());
   const galleryPreviewInflightRef = useRef(0);
+  const galleryGenerationRef = useRef(0);
+  const galleryRequestSerialRef = useRef<string | null>(null);
+  const galleryLoadedSerialRef = useRef<string | null>(null);
+  const galleryPreviewStateRef = useRef({
+    paths: galleryPreviewPaths,
+    loading: galleryPreviewLoading,
+    failed: galleryPreviewFailed,
+  });
+  galleryPreviewStateRef.current = {
+    paths: galleryPreviewPaths,
+    loading: galleryPreviewLoading,
+    failed: galleryPreviewFailed,
+  };
   // X10-185 首屏缩略图打点：refreshGallery 设起点，首个缩略图完成记录耗时。
   const galleryPerfT0Ref = useRef(0);
   // X10-130 按键映射：方案与绑定只保存在本机 localStorage。
@@ -1404,6 +1437,7 @@ function App() {
   const [companionCrashExpanded, setCompanionCrashExpanded] = useState(false);
   // X10-66 通知镜像：手机转来的通知（最新在前，最多 50 条，仅内存）。
   const [phoneNotifications, setPhoneNotifications] = useState<PhoneNotification[]>([]);
+  const notifyHydratedRef = useRef(false);
   /** P0-1/P0-2：不含验证码明文的提示语（明文一律不进 state 之外的任何地方）。 */
   const [notifyNotice, setNotifyNotice] = useState<string | null>(null);
   /** P0-3：手机发来的剪贴板文字，用户点「复制」才写入系统剪贴板。 */
@@ -1439,7 +1473,7 @@ function App() {
 
   // 通知列表变化时同步写入本机（仅开启保留时）。
   useEffect(() => {
-    if (!notifyKeep) return;
+    if (!notifyKeep || !notifyHydratedRef.current) return;
     try {
       localStorage.setItem("mirrordock.notifyLog", JSON.stringify(phoneNotifications));
     } catch {
@@ -1449,7 +1483,10 @@ function App() {
 
   // 启动时恢复上次保留的通知（仅开启保留时）。
   useEffect(() => {
-    if (!notifyKeep) return;
+    if (!notifyKeep) {
+      notifyHydratedRef.current = true;
+      return;
+    }
     try {
       const raw: unknown = JSON.parse(localStorage.getItem("mirrordock.notifyLog") ?? "[]");
       if (Array.isArray(raw)) {
@@ -1461,6 +1498,8 @@ function App() {
       }
     } catch {
       /* 坏数据直接忽略，按无历史处理 */
+    } finally {
+      notifyHydratedRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1635,20 +1674,57 @@ function App() {
   const proEdition = isProEdition(entitlement?.edition);
   useEffect(() => {
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastSessions = "";
+    let lastRecording = "";
+    function schedule() {
+      // 窗口隐藏时停止轮询；重新可见时立即补一次，避免后台持续唤醒 webview。
+      if (!disposed && document.visibilityState === "visible") {
+        timer = setTimeout(() => void poll(), 1000);
+      }
+    }
     async function poll() {
       try {
         const current = await invoke<MirrorSession[]>("mirror_sessions");
-        if (!disposed) { setSessions(current ?? []); setSessionError(null); }
+        if (!disposed) {
+          const next = current ?? [];
+          const signature = JSON.stringify(next);
+          // 空闲时后端每秒返回相同快照。引用不变可避免整个工作台每秒重渲染。
+          if (signature !== lastSessions) {
+            lastSessions = signature;
+            setSessions(next);
+          }
+          setSessionError(null);
+        }
       } catch { if (!disposed) setSessionError("无法更新会话状态，请重新打开应用后检查。"); }
       try {
         const captured = await invoke<Recording | null>("current_recording");
-        if (!disposed) setRecording(captured);
+        if (!disposed) {
+          const signature = JSON.stringify(captured);
+          if (signature !== lastRecording) {
+            lastRecording = signature;
+            setRecording(captured);
+          }
+        }
       } catch { /* 录制信息是附加信息，读不到不影响会话状态本身的展示。 */ }
-      if (!disposed) timer = setTimeout(() => void poll(), 1000);
+      schedule();
     }
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        if (timer) clearTimeout(timer);
+        void poll();
+      } else if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void poll();
-    return () => { disposed = true; clearTimeout(timer); };
+    return () => {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
   const [options, setOptions] = useState<SessionOptions>(readOptions);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
@@ -2354,7 +2430,7 @@ function App() {
         .then((next) => { if (!disposed) setCheck(next); })
         .catch(() => { /* 失败保持上一次结果，不闪烁、不打断 */ });
     };
-    pull(); // 首屏数据
+    // 首屏由上方 refreshDevices 拉取；这里只订阅后续设备变化，避免启动时重复 ADB 检查。
     void listen("devices-changed", pull)
       .then((dispose) => {
         if (disposed) dispose();
@@ -3115,30 +3191,45 @@ function App() {
 
   async function refreshGallery() {
     if (!transferDeviceSerial) return;
+    const requestSerial = transferDeviceSerial;
+    const deviceChanged = galleryRequestSerialRef.current !== requestSerial;
+    const generation = galleryGenerationRef.current + 1;
+    galleryGenerationRef.current = generation;
+    if (deviceChanged) {
+      setGalleryItems(null);
+      setGalleryFetched({});
+      setGalleryErrors({});
+      setGalleryPreviewPaths({});
+      setGalleryPreviewFailed({});
+    }
+    // 旧请求已因代次变化失效，不能依赖其 finally 清理加载标记。
+    setGalleryPreviewLoading({});
+    galleryRequestSerialRef.current = requestSerial;
+    galleryLoadedSerialRef.current = null;
+    galleryPreviewQueueRef.current = [];
+    galleryPreviewQueuedRef.current.clear();
+    galleryPreviewInflightRef.current = 0;
     setGalleryBusy(true);
     setGalleryError(null);
     setGalleryMessage(null);
-    setGalleryPreviewPaths({});
-    setGalleryPreviewLoading({});
-    setGalleryPreviewFailed({});
-    // X10-178：刷新媒体库时清空缩略图并发队列与在飞计数，避免旧队列在新列表上误触发。
-    galleryPreviewQueueRef.current = [];
-    galleryPreviewInflightRef.current = 0;
     setGalleryLightbox(null);
     const t0 = performance.now();
     galleryPerfT0Ref.current = t0;
     try {
-      const items = await invoke<GalleryMedia[]>("list_gallery_media", { serial: transferDeviceSerial });
+      const items = await invoke<GalleryMedia[]>("list_gallery_media", { serial: requestSerial });
+      if (generation !== galleryGenerationRef.current || requestSerial !== galleryRequestSerialRef.current) return;
       setGalleryItems(items);
+      galleryLoadedSerialRef.current = requestSerial;
       const ms = Math.round(performance.now() - t0);
       setGalleryPerf((prev) => ({ ...prev, listMs: ms, firstThumbMs: null }));
       console.info(`[perf] list_gallery_media ${ms}ms (${items.length} 条)`);
     } catch (error) {
+      if (generation !== galleryGenerationRef.current || requestSerial !== galleryRequestSerialRef.current) return;
       // 读取失败置空并如实报错，不伪装成「相册是空的」。
       setGalleryItems(null);
       setGalleryError(errorMessage(error, "无法读取相册媒体库。"));
     } finally {
-      setGalleryBusy(false);
+      if (generation === galleryGenerationRef.current) setGalleryBusy(false);
     }
   }
 
@@ -3185,13 +3276,15 @@ function App() {
     setGalleryMessage(`一键取回结束：${done}/${pending.length} 个成功，保存在「下载 / MirrorDock / 相册」。`);
   }
 
-  const visibleGalleryItems = (galleryItems ?? []).filter((item) => {
-    if (galleryFilter !== "all" && item.kind !== galleryFilter) return false;
+  const visibleGalleryItems = useMemo(() => {
     const query = galleryQuery.trim().toLowerCase();
-    return !query || item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query);
-  });
+    return (galleryItems ?? []).filter((item) => {
+      if (galleryFilter !== "all" && item.kind !== galleryFilter) return false;
+      return !query || item.name.toLowerCase().includes(query) || item.path.toLowerCase().includes(query);
+    });
+  }, [galleryItems, galleryFilter, galleryQuery]);
   // X10-166 懒加载：只渲染首屏 galleryLimit 条（缩略图 grid 与表格同批），其余点「加载更多」。
-  const galleryVisible = visibleGalleryItems.slice(0, galleryLimit);
+  const galleryVisible = useMemo(() => visibleGalleryItems.slice(0, galleryLimit), [visibleGalleryItems, galleryLimit]);
   const galleryImageCount = (galleryItems ?? []).filter((item) => item.kind === "image").length;
   const galleryVideoCount = (galleryItems ?? []).filter((item) => item.kind === "video").length;
 
@@ -3200,8 +3293,12 @@ function App() {
   // 其余 FIFO 排队，避免打开相册时首屏几十个缩略图并发拉取卡顿。
   function enqueueGalleryPreview(path: string) {
     const item = galleryItems?.find((candidate) => candidate.path === path);
+    const preview = galleryPreviewStateRef.current;
     if (!item || item.kind !== "image" || !transferDeviceSerial) return;
-    if (galleryPreviewPaths[path] || galleryPreviewLoading[path] || galleryPreviewFailed[path]) return;
+    if (galleryLoadedSerialRef.current !== transferDeviceSerial) return;
+    if (preview.paths[path] || preview.loading[path] || preview.failed[path]) return;
+    if (galleryPreviewQueuedRef.current.has(path)) return;
+    galleryPreviewQueuedRef.current.add(path);
     galleryPreviewQueueRef.current.push(path);
     pumpGalleryPreview();
   }
@@ -3214,26 +3311,34 @@ function App() {
       const path = galleryPreviewQueueRef.current.shift();
       if (!path) break;
       galleryPreviewInflightRef.current += 1;
-      void runGalleryPreview(path);
+      void runGalleryPreview(path, galleryGenerationRef.current, galleryRequestSerialRef.current);
     }
   }
 
-  async function runGalleryPreview(path: string) {
-    const item = galleryItems?.find((candidate) => candidate.path === path);
-    if (!item || item.kind !== "image") {
+  async function runGalleryPreview(path: string, generation: number, requestSerial: string | null) {
+    const isCurrent = () => generation === galleryGenerationRef.current && requestSerial === galleryRequestSerialRef.current;
+    const finish = () => {
+      if (!isCurrent()) return;
+      galleryPreviewQueuedRef.current.delete(path);
       galleryPreviewInflightRef.current = Math.max(0, galleryPreviewInflightRef.current - 1);
       pumpGalleryPreview();
+    };
+    const item = galleryItems?.find((candidate) => candidate.path === path);
+    if (!item || item.kind !== "image" || !requestSerial) {
+      finish();
       return;
     }
     setGalleryPreviewLoading((previous) => ({ ...previous, [path]: true }));
     try {
       const preview = await invoke<GalleryPreview>("fetch_gallery_preview", {
-        serial: transferDeviceSerial,
+        serial: requestSerial,
         path: item.path,
         name: item.name,
         mediaId: item.id,
         kind: item.kind,
       });
+      if (!isCurrent()) return;
+      if (!preview?.path) throw new Error("缩略图响应缺少本地路径");
       setGalleryPreviewPaths((previous) => ({ ...previous, [path]: preview.path }));
       // X10-185：首个缩略图完成即记耗时（仅一次），页头 badge 展示媒体库+缩略图两段。
       setGalleryPerf((prev) =>
@@ -3242,15 +3347,16 @@ function App() {
           : prev
       );
     } catch {
-      setGalleryPreviewFailed((previous) => ({ ...previous, [path]: true }));
+      if (isCurrent()) setGalleryPreviewFailed((previous) => ({ ...previous, [path]: true }));
     } finally {
-      setGalleryPreviewLoading((previous) => {
-        const next = { ...previous };
-        delete next[path];
-        return next;
-      });
-      galleryPreviewInflightRef.current = Math.max(0, galleryPreviewInflightRef.current - 1);
-      pumpGalleryPreview();
+      if (isCurrent()) {
+        setGalleryPreviewLoading((previous) => {
+          const next = { ...previous };
+          delete next[path];
+          return next;
+        });
+      }
+      finish();
     }
   }
 
@@ -3280,6 +3386,7 @@ function App() {
             mediaId: item.id,
             kind: item.kind,
           });
+          if (!preview?.path) throw new Error("预览响应缺少本地路径");
           local = preview.path;
           setGalleryPreviewPaths((previous) => ({ ...previous, [item.path]: preview.path }));
         } catch (error) {
@@ -3318,7 +3425,8 @@ function App() {
     }, { rootMargin: "160px" });
     nodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [view, galleryItems, visibleGalleryItems, galleryPreviewPaths, galleryPreviewLoading, galleryPreviewFailed]);
+    // 缩略图完成会频繁更新 paths/loading；这些状态由 ref 读取，不应重建观察器。
+  }, [view, galleryItems, visibleGalleryItems]);
 
   // -- X10-130 按键映射 --
 
@@ -4569,11 +4677,28 @@ function App() {
   // X10-161 相册视图打开 / 换设备时自动读取媒体库：与文件传输同策略，不要求先点按钮。
   useEffect(() => {
     if (view !== "album") return;
-    if (galleryItems !== null || galleryBusy) return;
     if (!transferDeviceSerial) return;
+    // 首次进入或切换设备都读取当前设备；手动刷新后的同设备列表不被重复请求覆盖。
+    if (galleryRequestSerialRef.current === transferDeviceSerial && (galleryItems !== null || galleryBusy)) return;
     void refreshGallery();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, transferDeviceSerial]);
+
+  useEffect(() => {
+    const nextSerial = transferDeviceSerial ?? null;
+    if (galleryRequestSerialRef.current === nextSerial) return;
+    // 非相册页换设备时也要作废旧请求；若相册 effect 已发起新请求，此处会直接跳过。
+    galleryGenerationRef.current += 1;
+    galleryRequestSerialRef.current = null;
+    galleryLoadedSerialRef.current = null;
+    galleryPreviewQueueRef.current = [];
+    galleryPreviewQueuedRef.current.clear();
+    galleryPreviewInflightRef.current = 0;
+    setGalleryItems(null);
+    setGalleryPreviewPaths({});
+    setGalleryPreviewLoading({});
+    setGalleryPreviewFailed({});
+  }, [transferDeviceSerial]);
   // X10-166 文件管理：进入视图 / 换设备时自动读取根目录（不要求先点「刷新」）。
   useEffect(() => {
     if (view !== "fileman") return;
@@ -4644,25 +4769,44 @@ function App() {
       .catch(() => { /* 读不到就按未知处理，不阻塞连接 */ });
     return () => { disposed = true; };
   }, [readySerial]);
-  // 每张就绪设备卡的锁屏便签（X10-33）：按就绪设备集合轮询，5 秒一刷；
-  // 某台读不到就不更新它的便签，不影响其它设备。
+  // 锁屏便签只在会展示它的设备页面更新。其他页面（文件、相册、设置等）不再
+  // 每 8 秒为每台设备启动一次 adb 探测；窗口隐藏时也完全暂停。
   const readySerialsKey = readyDevices.map((device) => device.serial).join(",");
+  const lockReportVisible = view === "home" || view === "multi" || view === "info";
   useEffect(() => {
     const serials = readySerialsKey ? readySerialsKey.split(",") : [];
-    if (serials.length === 0) return;
+    if (!lockReportVisible || serials.length === 0) return;
     let disposed = false;
-    for (const serial of serials) void refreshLockReport(serial);
-    const timer = window.setInterval(() => {
-      for (const serial of serials) {
-        if (disposed) break;
-        invoke<DeviceLockReport>("device_lock_report", { serial })
-          .then((value) => { if (!disposed) setLockReports((prev) => ({ ...prev, [serial]: value })); })
-          .catch(() => { /* 保持上一次结果 */ });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      if (document.visibilityState === "visible") {
+        await Promise.all(serials.map(async (serial) => {
+          try {
+            const value = await invoke<DeviceLockReport>("device_lock_report", { serial });
+            if (!disposed) {
+              setLockReports((prev) => JSON.stringify(prev[serial]) === JSON.stringify(value)
+                ? prev
+                : { ...prev, [serial]: value });
+            }
+          } catch { /* 保持上一次结果，不影响其它设备。 */ }
+        }));
       }
-    }, 8000);
-    return () => { disposed = true; window.clearInterval(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readySerialsKey]);
+      if (!disposed) timer = setTimeout(() => void poll(), 8000);
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        if (timer) clearTimeout(timer);
+        void poll();
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    void poll();
+    return () => {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [readySerialsKey, lockReportVisible]);
   // 探测确认这台手机不支持系统音频转发（Android < 11）时，把「转发手机声音」
   // 如实关掉并禁用：scrcpy 在这类设备上会自动禁用音频，界面必须与之一致，
   // 而不是留一个开了也不生效的开关。
@@ -4707,11 +4851,18 @@ function App() {
     ? displayLabels[readyDevice.serial] ?? readyDevice.label
     : null;
   const appsTargetSerial = transferDeviceSerial ?? readySerial ?? sessionSerial;
-  const visibleDeviceApps = [...(deviceApps[appsTargetSerial ?? ""] ?? [])].sort((a, b) =>
+  const visibleDeviceApps = useMemo(() => [...(deviceApps[appsTargetSerial ?? ""] ?? [])].sort((a, b) =>
     appsSort === "package"
       ? a.package.localeCompare(b.package)
       : (a.name || a.package).localeCompare(b.name || b.package),
-  );
+  ), [deviceApps, appsTargetSerial, appsSort]);
+  const filteredDeviceApps = useMemo(() => {
+    const query = viewFilter.trim().toLowerCase();
+    return query
+      ? visibleDeviceApps.filter((app) => `${app.name} ${app.package}`.toLowerCase().includes(query))
+      : visibleDeviceApps;
+  }, [visibleDeviceApps, viewFilter]);
+  const appsVisible = useMemo(() => filteredDeviceApps.slice(0, appsLimit), [filteredDeviceApps, appsLimit]);
 
   useEffect(() => {
     if (view !== "apps" || !appsTargetSerial) return;
@@ -6135,12 +6286,7 @@ function App() {
           { kind: "note", text: apkError ?? apkMessage ?? `目标设备：${currentDeviceLabel ?? "未选择设备"} · 进度：${batchBusy ? "正在逐个安装…" : "空闲"}` },
         ];
       case "apps": {
-        const appQuery = viewFilter.trim().toLowerCase();
-        const filteredApps = appQuery
-          ? visibleDeviceApps.filter((app) => `${app.name} ${app.package}`.toLowerCase().includes(appQuery))
-          : visibleDeviceApps;
-        // X10-166 懒加载：只渲染首屏 appsLimit 条，其余点「加载更多」。
-        const appsVisible = filteredApps.slice(0, appsLimit);
+        const filteredApps = filteredDeviceApps;
         return [
           {
             kind: "custom",
@@ -6167,7 +6313,7 @@ function App() {
                 </div>
                 {filteredApps.length > 0 ? (
                   <div className="table-wrap" role="region" aria-label="已安装应用" tabIndex={0}>
-                    <table className="table">
+                    <table className="table apps-table">
                       <thead>
                         <tr><th>应用</th><th>包名</th><th data-col="ops">操作</th></tr>
                       </thead>
@@ -6212,7 +6358,7 @@ function App() {
                     </table>
                   </div>
                 ) : (
-                  <div className="empty hint"><p>{appQuery ? `没有匹配「${viewFilter}」的应用` : "尚未读取应用清单；连接设备后点「刷新清单」。"}</p></div>
+                  <div className="empty hint"><p>{viewFilter.trim() ? `没有匹配「${viewFilter}」的应用` : "尚未读取应用清单；连接设备后点「刷新清单」。"}</p></div>
                 )}
                 {appsLimit < filteredApps.length && (
                   <div className="load-more-row">
@@ -6452,8 +6598,8 @@ function App() {
       <header className="titlebar">
         {/* X10-153：标题栏按重构预览 1:1——brand-mark「MD」+ MirrorDock，无副标题；右侧为 pill + 图标按钮。 */}
         <div className="title-brand">
-          <span className="brand-mark" aria-hidden="true">MD</span>
-          <strong>MirrorDock</strong>
+          <span className="brand-mark" aria-hidden="true">M</span>
+          <span className="brand-text"><strong>MirrorDock</strong><small>DEVICE WORKSPACE</small></span>
         </div>
         <button
           type="button"
@@ -6531,6 +6677,11 @@ function App() {
                   >
                     <span className="ic" aria-hidden="true">{assistantViewIcons[id]}</span>
                     <span className="nav-label">{ASSISTANT_VIEWS[id].title}</span>
+                    {id === "notify" && phoneNotifications.length > 0 && (
+                      <span className="nav-count" aria-label={`${phoneNotifications.length} 条通知`}>
+                        {phoneNotifications.length > 99 ? "99+" : phoneNotifications.length}
+                      </span>
+                    )}
                   </button>
                 ))}
               </nav>
@@ -6554,7 +6705,7 @@ function App() {
           </div>
         </aside>
 
-        <div className="main-area">
+        <div className="main-area" ref={mainScrollRef}>
 
         {/* 拖拽安装反馈浮层：右下角，任何页签都能看到结果。 */}
         {dropInstallNotice && (
@@ -6669,7 +6820,7 @@ function App() {
               );
             })() : null}
 
-            <section className="connection-card" aria-live="polite">
+            <section className={`connection-card ${readyDevice && !sessionActive ? "home-guide-ready" : ""}`} aria-live="polite">
               {/* X10-145：组件语言对齐预览——卡头用 card-head + badge，正文用 card-body，
                   状态提示用 alert。文案、状态分支与事件保持原样。 */}
               {/* X10-155：按预览 1:1 复刻——连接卡头不再因就绪设备而隐藏（预览 demo 在
@@ -8053,11 +8204,10 @@ function App() {
           ) : (
             <AssistantViewPage view={view} sections={assistantSections(view)} filter={viewFilter} />
           )}
-        </div>
-        </div>
 
         {RAIL_VIEWS.has(view) && (
-        <aside className="right-rail" aria-label="情境上下文">
+        <section className="page-context" aria-label="当前页面说明">
+          <h2 className="page-context-title">当前页面说明</h2>
           {/* X10-153：右栏按重构预览 1:1 复刻——情境右栏（ctx-block/ctx-note/ctx-dl），
               仅设备相关视图显示；数据全部接真实状态，无演示数据。
               原右栏的「设备状态/常用工具/APK 拖放/最近任务/安全边界」均已存在于主区
@@ -8119,8 +8269,10 @@ function App() {
               <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。窗口移动：macOS 需「辅助功能」权限，Linux 需 xdotool，Windows 无需额外配置（见演示指南），不伪装。</p>
             </section>
           )}
-        </aside>
+        </section>
         )}
+        </div>
+        </div>
       </div>
 
         {/* ⌘K 命令面板：19 个跳页 + 7 个真实动作；无设备的动作跳连接页（如实降级）。 */}

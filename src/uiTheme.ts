@@ -12,8 +12,8 @@ export type UiThemeMeta = {
 export const UI_THEME_STORAGE_KEY = "mirrordock.uiTheme";
 
 export const UI_THEMES: readonly UiThemeMeta[] = [
-  { key: "a", label: "云鲸 Soft Light", description: "柔和浅色，柔影分层，默认主题", colorScheme: "light" },
-  { key: "b", label: "深空 Midnight", description: "中性深色，柔影与淡描边", colorScheme: "dark" },
+  { key: "a", label: "云鲸 Soft Light", description: "暖白背景与深绿主色，柔和浅色工作台", colorScheme: "light" },
+  { key: "b", label: "深空 Midnight", description: "石墨黑与信号绿，低干扰深色工作台", colorScheme: "dark" },
   { key: "c", label: "磁贴 Prism", description: "分类粉彩色，强调紫", colorScheme: "light" },
   { key: "d", label: "留白 Paper", description: "细线无阴影，内容优先", colorScheme: "light" },
   { key: "e", label: "玻璃 Aurora", description: "光斑背景，毛玻璃浮层", colorScheme: "light" },
