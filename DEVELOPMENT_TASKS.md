@@ -2039,4 +2039,9 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **设置八组**：逐组核对外观、通用、镜像窗口、设备与桌面模式、快捷键、版本授权、关于和运行日志；保留各自专属设备选择、主题卡片、设置行、授权、链接和日志操作，只补统一标题/说明、面板关系和响应式排版，未加入无后端的语言、密度或假更新控件。修正筛选 chip 悬停时 accent 文字落入 accent 背景、通知行漏设 `display:grid` 导致移动布局失效、相册旧绝对定位/黑色渐变覆盖新元信息等问题。
 - **验证证据**：`pnpm exec tsc --noEmit`、`pnpm test -- --run` **11 个文件 / 193 项**全部通过，`pnpm build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml --all-targets` **292/292**。新增通知筛选、回复+清除、设置面板关系、相册两张所选媒体逐张取回、目录进入与失败重试回归。浏览器 Tauri bridge 夹具遍历 20 视图，1440/390px 无主区域横向溢出、页头重叠或移动按钮错位，控制台零异常；八组设置均只显示当前面板。实际执行并记录浏览器命令参数：相册 `fetch_gallery_media`、通知 `companion_notification_reply`、文件进入 `/Download` 与返回 `/storage/emulated/0`、`search_phone_files` 均正确。五套主题检查关键页选中态与溢出，并人工查看浅色/深色及移动截图；补充 1024px 下 20 视图几何遍历无溢出，并实际验证存储高级区展开/折叠/再展开。静态比较 `HEAD` 与当前 `App.tsx` 的直接后端命令字面量，新旧均为 84 个，缺失 0、新增 0；`git diff --check` 无空白错误。
 - **未完成 / 风险**：浏览器使用临时测试夹具，不是真机或真实通知应用；未验收真实 ADB 存储/媒体数据、实际截图/录制/镜像首帧、通知权限与真实回复、文件删除/重命名确认流程、所有弹窗/灯箱/右键菜单及全部设置在五主题和 1024px 下的完整状态。未实现 V4 中尚无真实数据或后端支撑的视频时长、语言/密度等展示。`cargo clippy` 既有两处 Rust 测试风格告警仍未处理，本轮未改 Rust。
-- **交付状态**：源码未提交、未打 tag、未发版、未重新构建安装包或替换 `/Applications/MirrorDock.app`；已安装版本仍是 0.4.59，不包含 X10-199/X10-200 的源码界面改动。
+- **交付状态**：功能、测试与任务记录已提交 `86ba90d`；`0.4.60` 版本同步与发布说明随 X10-201 发布提交处理，tag、推送和 Release 结果以最终发版核验为准。本轮未替换 `/Applications/MirrorDock.app`。
+
+## X10-201 v0.4.60-beta 发布执行（2026-12-14）
+- **版本同步**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 均为 `0.4.60`；README、公开下载页、兼容性当前版本及新增 `docs/releases/v0.4.60-beta.md` 同步，历史版本发布说明和历史验证行不改写。
+- **发布前门禁**：前端最终源码 `tsc --noEmit`、193/193 测试及生产构建通过；Rust 版本提交前并行复跑出现 `a_recorder_is_stopped_with_sigint_so_the_recording_finalizes` 1 次时序失败（其余 291 项通过），该用例单独复跑通过，`cargo test --all-targets -- --test-threads=1` 全套 292/292 通过；未修改测试或 Rust 实现。`verify-companion.py` 通过（3 条既有未引用字符串提示），`pnpm audit --prod` 无已知漏洞；桌面/共享 Rust `cargo audit --no-fetch --no-yanked` 均为 0 个漏洞公告，既有 unmaintained/unsound 警告保留，yanked 在线检查因 crates.io registry 超时未完成。
+- **发布执行**：待提交、打 tag、推送及 Release 完成后回填。
