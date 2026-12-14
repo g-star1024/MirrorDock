@@ -732,7 +732,73 @@ export function recordingFileName(now: Date) {
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} 字节`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+/** 文件发送区只返回文件名：类型由扩展名判断，不猜测或虚构文件大小。 */
+export function fileTypeLabel(name: string) {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "apk" || ext === "xapk" || ext === "apks") return "安装包";
+  if (["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"].includes(ext)) return "图片";
+  if (["mp4", "mov", "mkv", "avi", "webm"].includes(ext)) return "视频";
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "压缩包";
+  if (["pdf", "doc", "docx", "txt", "md", "xls", "xlsx", "ppt", "pptx"].includes(ext)) return "文档";
+  if (["mp3", "wav", "flac", "m4a", "aac"].includes(ext)) return "音频";
+  return ext ? `${ext.toUpperCase()} 文件` : "文件";
+}
+
+function galleryMediaDirectory(item: GalleryMedia) {
+  return item.path.split("/").slice(-2, -1)[0] || "公共存储";
+}
+
+function galleryMediaDate(item: GalleryMedia) {
+  if (!item.dateAdded) return null;
+  const date = new Date(item.dateAdded * 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
+function galleryMediaSubtitle(item: GalleryMedia) {
+  return [galleryMediaDirectory(item), galleryMediaDate(item)].filter(Boolean).join(" · ");
+}
+
+export function appInitial(name: string, packageName: string) {
+  const value = (name || packageName).trim();
+  return Array.from(value)[0]?.toUpperCase() || "A";
+}
+
+/** 业务页统一面板：标题/说明在左，真实操作在右，内容与页脚保持同一结构。 */
+function WorkspacePanel({
+  title,
+  hint,
+  actions,
+  footer,
+  children,
+  className = "",
+  bodyClassName = "",
+}: {
+  title: ReactNode;
+  hint?: ReactNode;
+  actions?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  bodyClassName?: string;
+}) {
+  return (
+    <section className={`card workspace-panel ${className}`}>
+      <div className="section-head workspace-panel-head">
+        <div className="workspace-panel-heading">
+          <h2>{title}</h2>
+          {hint && <p>{hint}</p>}
+        </div>
+        {actions && <div className="workspace-panel-actions">{actions}</div>}
+      </div>
+      <div className={`workspace-panel-body ${bodyClassName}`}>{children}</div>
+      {footer && <div className="workspace-panel-footer">{footer}</div>}
+    </section>
+  );
 }
 
 // X10-169：存储分析顶层目录占用条宽度。以「所有已列目录字节和」为基准，
@@ -1078,7 +1144,7 @@ const THEME_DOT: Record<UiThemeKey, string> = {
 // 命令面板里可执行的页头过滤视图：这些页面才有可筛选的表格行。
 const FILTERABLE_VIEWS = new Set<AssistantViewKey>([
   // X10-146：应用管理的筛选框改为预览同款「卡头搜索」，与表格同属一张卡。
-  "multi", "mirror", "keymap", "replay", "shot", "album", "notify", "help",
+  "multi", "mirror", "keymap", "replay", "shot", "album", "notify",
 ]);
 
 // Context Panel（右栏）只在设备相关的视图渲染（重设计 §4：右栏从全量降级为情境面板）。
@@ -1338,6 +1404,7 @@ function App() {
   const GALLERY_PAGE = 120;
   // X10-185 相册视图切换：宫格 / 列表 二选一（原来上下并列功能重复）。默认宫格。
   const [galleryView, setGalleryView] = useState<"grid" | "list">("grid");
+  const [gallerySelected, setGallerySelected] = useState<ReadonlySet<string>>(new Set());
   // X10-185 进入卡顿打点：记录媒体库列表与首屏缩略图耗时，页头 badge 展示可监测。
   const [galleryPerf, setGalleryPerf] = useState<{ listMs: number | null; firstThumbMs: number | null }>({ listMs: null, firstThumbMs: null });
   // X10-185 设备信息页打点：快照与存储分析耗时（秒），页头展示。
@@ -1452,6 +1519,7 @@ function App() {
       return false;
     }
   });
+  const [notifyFilter, setNotifyFilter] = useState<"all" | "code" | "reply">("all");
   // X10-69 快捷回复：每条通知的草稿与发送状态（按通知 key 索引，仅内存）。
   const [notifReplyDrafts, setNotifReplyDrafts] = useState<Record<string, string>>({});
   const [notifReplyBusy, setNotifReplyBusy] = useState<string | null>(null);
@@ -1658,6 +1726,8 @@ function App() {
   const [expandedHelpIds, setExpandedHelpIds] = useState<ReadonlySet<string>>(new Set());
   // X10-159：功能说明知识库折叠状态（与帮助文章同款交互）。
   const [expandedKbIds, setExpandedKbIds] = useState<ReadonlySet<string>>(new Set());
+  const [helpQuery, setHelpQuery] = useState("");
+  const [helpSearchCollapsedIds, setHelpSearchCollapsedIds] = useState<ReadonlySet<string>>(new Set());
   // X10-27 并发多设备：后端按设备维护会话表；这里保留「主会话」视图供既有
   // 单会话 UI（顶栏、状态提示、设置应用）使用，各设备自己的状态按 serial 查询。
   const session = sessions.find((item) => item.phase === "streaming" || item.phase === "connecting") ?? sessions[0] ?? null;
@@ -2124,6 +2194,7 @@ function App() {
   const [storageAnalysis, setStorageAnalysis] = useState<StorageAnalysis | null>(null);
   const [storageSerial, setStorageSerial] = useState<string | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
+  const [storageToolsOpen, setStorageToolsOpen] = useState(true);
 
   async function loadStorageAnalysis(serial: string) {
     setStorageBusy(true);
@@ -3197,6 +3268,7 @@ function App() {
     galleryGenerationRef.current = generation;
     if (deviceChanged) {
       setGalleryItems(null);
+      setGallerySelected(new Set());
       setGalleryFetched({});
       setGalleryErrors({});
       setGalleryPreviewPaths({});
@@ -3274,6 +3346,26 @@ function App() {
       if (await fetchGalleryFile(item)) done += 1;
     }
     setGalleryMessage(`一键取回结束：${done}/${pending.length} 个成功，保存在「下载 / MirrorDock / 相册」。`);
+  }
+
+  function toggleGallerySelected(path: string) {
+    setGallerySelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(path)) next.delete(path); else next.add(path);
+      return next;
+    });
+  }
+
+  async function fetchSelectedGalleryFiles() {
+    if (!transferDeviceSerial || galleryItems === null || fetchingGalleryPath !== null) return;
+    const selected = galleryItems.filter((item) => gallerySelected.has(item.path) && !galleryFetched[item.path]);
+    if (selected.length === 0) {
+      setGalleryMessage(gallerySelected.size === 0 ? "请先勾选要取回的照片或视频。" : "所选文件都已取回过，没有需要重复下载的。");
+      return;
+    }
+    let done = 0;
+    for (const item of selected) if (await fetchGalleryFile(item)) done += 1;
+    setGalleryMessage(`取回所选结束：${done}/${selected.length} 个成功，保存在「下载 / MirrorDock / 相册」。`);
   }
 
   const visibleGalleryItems = useMemo(() => {
@@ -4863,6 +4955,13 @@ function App() {
       : visibleDeviceApps;
   }, [visibleDeviceApps, viewFilter]);
   const appsVisible = useMemo(() => filteredDeviceApps.slice(0, appsLimit), [filteredDeviceApps, appsLimit]);
+  const helpSearch = helpQuery.trim().toLocaleLowerCase();
+  const visibleHelpArticles = useMemo(() => helpArticles.filter((article) =>
+    !helpSearch || `${article.title} ${article.paragraphs.join(" ")}`.toLocaleLowerCase().includes(helpSearch),
+  ), [helpSearch]);
+  const visibleKnowledgeEntries = useMemo(() => knowledgeEntries.filter((entry) =>
+    !helpSearch || `${entry.title} ${entry.text} ${entry.view}`.toLocaleLowerCase().includes(helpSearch),
+  ), [helpSearch]);
 
   useEffect(() => {
     if (view !== "apps" || !appsTargetSerial) return;
@@ -4892,7 +4991,7 @@ function App() {
 
   // X10-157：页头动作对齐预览 headerActions——按视图给出「样式 + 行为」，无动作的视图
   // 不渲染按钮（预览非 demo 态这些页头本来就没有按钮；对应功能都在卡头/卡脚/卡内保留）。
-  function viewActionConfig(): { label: string; className: string; onClick: () => void } | null {
+  function viewActionConfig(): { label: string; className: string; onClick: () => void; disabled?: boolean } | null {
     switch (view) {
       case "connect":
         return { label: "重新检查", className: "btn btn-secondary", onClick: () => void refreshDevices() };
@@ -4900,6 +4999,8 @@ function App() {
         return { label: "恢复默认", className: "btn btn-secondary", onClick: resetAllOptions };
       case "info":
         return { label: "复制诊断摘要", className: "btn btn-primary", onClick: () => void previewDiagnostics() };
+      case "help":
+        return { label: "预览诊断内容", className: "btn btn-secondary", onClick: () => void previewDiagnostics(), disabled: diagnosticsBusy };
       case "mirror":
         return {
           label: "开始镜像", className: "btn btn-primary",
@@ -5026,35 +5127,48 @@ function App() {
               .filter(Boolean)
               .join(" · ") || "字段缺失"
           : deviceControlError ?? (infoBusy ? "读取中…" : "尚未读取");
-        const storageText = power
-          ? power.storage_total
-            ? `总 ${power.storage_total} · 可用 ${power.storage_free ?? "未知"}`
-            : "未读取到存储信息"
-          : deviceControlError ?? (infoBusy ? "读取中…" : "尚未读取");
+        const performance = infoSerial === readySerial ? infoSnapshot?.performance ?? null : null;
         return [
           {
-            kind: "kv",
-            title: "只读设备摘要",
-            tone: 6,
+            kind: "stats",
+            label: "设备关键指标",
             items: [
-              ["当前设备", currentDeviceLabel ?? topbarStatus],
-              ["系统", capabilities?.android_release ? `Android ${capabilities.android_release}` : "未知"],
-              ["镜像能力", capabilities ? (() => { const [label, system, mirror, audio] = capabilitySummaryParts(capabilities); return <>{label}（{system}）：{mirror}，{audio}。</>; })() : "尚未探测"],
-              ["锁屏 / 屏幕", readyDevice && lockReports[readyDevice.serial] ? lockSummary(lockReports[readyDevice.serial]) : "尚未探测"],
-              ["电池", batteryText],
-              ["存储", storageText],
+              { label: "电量", value: power?.battery_level !== null && power?.battery_level !== undefined ? `${power.battery_level}%` : "—", hint: power?.charging === true ? "充电中" : power?.charging === false ? "未充电" : "读取真实电量" },
+              { label: "可用存储", value: storageAnalysis?.free ?? power?.storage_free ?? "—", hint: storageAnalysis?.total ?? power?.storage_total ? `共 ${storageAnalysis?.total ?? power?.storage_total}` : "总容量待读取" },
+              { label: "CPU 占用", value: performance?.cpu_percent != null ? `${performance.cpu_percent.toFixed(1)}%` : "—", hint: performance?.mem_total_mb != null ? `内存 ${performance.mem_avail_mb ?? "?"} / ${performance.mem_total_mb} MB` : "性能采样待读取" },
             ],
           },
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">
-                  <h3 className="card-title">设备控制与性能</h3>
-                  <span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : infoPerf.snapMs != null ? `已读取 ${(infoPerf.snapMs / 1000).toFixed(1)}s` : "已读取") : "未连接"}</span>
-                  <span className="spacer" />
-                </div>
-                <div className="card-body">
+              <WorkspacePanel
+                title="设备摘要"
+                hint="只读硬件、系统、授权与显示状态；用于判断连接和排查问题。"
+                actions={<span className="badge neutral">{readySerial ? "已连接" : "未连接"}</span>}
+              >
+                <dl className="device-info-grid">
+                  <div><dt>设备名称</dt><dd>{currentDeviceLabel ?? topbarStatus}</dd></div>
+                  <div><dt>Android 版本</dt><dd>{capabilities?.android_release ? `Android ${capabilities.android_release}` : "未知"}</dd></div>
+                  <div><dt>连接通道</dt><dd>{readyDevice ? `${preferredChannelLabel(readyDevice)} · ${connectionLabel(readyDevice) ?? "—"}` : "—"}</dd></div>
+                  <div><dt>锁屏 / 屏幕</dt><dd>{readyDevice && lockReports[readyDevice.serial] ? lockSummary(lockReports[readyDevice.serial]) : "尚未探测"}</dd></div>
+                  <div><dt>电池 / 温度</dt><dd>{batteryText}</dd></div>
+                  <div><dt>亮度 / 音量</dt><dd>{infoSnapshot?.display?.brightness != null ? `${Math.round(infoSnapshot.display.brightness / 255 * 100)}%` : "—"} · {infoSnapshot?.display?.volume != null ? `${Math.round(infoSnapshot.display.volume / 15 * 100)}%` : "—"}</dd></div>
+                  <div><dt>总存储</dt><dd>{storageAnalysis?.total ?? power?.storage_total ?? "—"}</dd></div>
+                  <div><dt>已用 / 可用</dt><dd>{storageAnalysis?.used ?? "—"} / {storageAnalysis?.free ?? power?.storage_free ?? "—"}</dd></div>
+                  <div className="device-info-wide"><dt>镜像与音频能力</dt><dd>{capabilities ? (() => { const [label, system, mirror, audio] = capabilitySummaryParts(capabilities); return `${label}（${system}）：${mirror}，${audio}。`; })() : "尚未探测"}</dd></div>
+                </dl>
+              </WorkspacePanel>
+            ),
+          },
+          {
+            kind: "custom",
+            children: (
+              <WorkspacePanel
+                title="亮度、音量与性能采样"
+                hint="调节会立即提交到手机；CPU、内存和温度来自真实快照，不做实时曲线预测。"
+                actions={<span className="badge neutral">{readySerial ? (infoBusy ? "读取中…" : infoPerf.snapMs != null ? `已读取 ${(infoPerf.snapMs / 1000).toFixed(1)}s` : "已读取") : "未连接"}</span>}
+                footer={<><span>仅调节亮度/音量并读取性能，不修改其他设置。</span><span className="spacer" /><button type="button" className="btn btn-secondary btn-sm" onClick={() => readySerial && void loadInfoSnapshot(readySerial)} disabled={infoBusy || !readySerial}>刷新性能快照</button></>}
+              >
                   {deviceControlError && <p className="setting-desc warn" role="alert">{deviceControlError}</p>}
                   <DeviceSlider
                     label="亮度"
@@ -5090,56 +5204,39 @@ function App() {
                       <strong className="device-metric-value">{infoSnapshot?.performance?.temperature != null ? `${infoSnapshot.performance.temperature.toFixed(1)}°C` : infoBusy ? <Skeleton width={48} height={14} /> : "未读取"}</strong>
                     </div>
                   </div>
-                </div>
-                <div className="card-foot">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => readySerial && void loadInfoSnapshot(readySerial)}
-                    disabled={infoBusy || !readySerial}
-                  >
-                    刷新
-                  </button>
-                  <span className="spacer" />
-                  <span>仅调节亮度/音量并读取性能，不修改其他设置</span>
-                </div>
-              </section>
+              </WorkspacePanel>
             ),
           },
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">
-                  <h3 className="card-title">存储分析与文件搜索</h3>
-                  <span className="badge neutral">{readySerial ? (storageBusy ? "读取中…" : infoPerf.storageMs != null ? `已读取 ${(infoPerf.storageMs / 1000).toFixed(1)}s` : "已读取") : "未连接"}</span>
-                </div>
-                <div className="card-body">
-                  <div className="kv-grid">
-                    <div className="device-metric">
-                      <span className="device-metric-label">总容量</span>
-                      <strong className="device-metric-value">{storageAnalysis?.total ?? (storageBusy ? <Skeleton width={64} height={14} /> : "未读取")}</strong>
-                    </div>
-                    <div className="device-metric">
-                      <span className="device-metric-label">已用</span>
-                      <strong className="device-metric-value">{storageAnalysis?.used ?? (storageBusy ? <Skeleton width={56} height={14} /> : "未读取")}</strong>
-                    </div>
-                    <div className="device-metric">
-                      <span className="device-metric-label">可用</span>
-                      <strong className="device-metric-value">{storageAnalysis?.free ?? (storageBusy ? <Skeleton width={60} height={14} /> : "未读取")}</strong>
-                    </div>
-                  </div>
-                  {storageBusy && !storageAnalysis ? (
-                    <div className="storage-donut-wrap" aria-hidden="true">
-                      <Skeleton width={232} height={232} radius={116} className="storage-skeleton-ring" />
-                      <div className="storage-legend" style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-                        {[0, 1, 2, 3].map((i) => <Skeleton key={i} width={`${88 - i * 8}%`} height={12} />)}
-                      </div>
-                    </div>
-                  ) : null}
+              <WorkspacePanel
+                title="公共存储占用"
+                hint="仅分析可访问的公共目录；比例以已列出的目录总字节为基准。"
+                actions={<button type="button" className="btn btn-secondary btn-sm" onClick={() => readySerial && void loadStorageAnalysis(readySerial)} disabled={storageBusy || !readySerial}>{storageBusy ? "分析中…" : "刷新分析"}</button>}
+                footer={<><span>总容量 {storageAnalysis?.total ?? "—"} · 已用 {storageAnalysis?.used ?? "—"} · 可用 {storageAnalysis?.free ?? "—"}</span><span className="spacer" /><span>{infoPerf.storageMs != null ? `本次分析 ${(infoPerf.storageMs / 1000).toFixed(1)}s` : "目录按需读取"}</span></>}
+              >
                   {storageAnalysis?.top_dirs?.length ? (
-                    <StorageDonut analysis={storageAnalysis} />
-                  ) : null}
+                    <div className="storage-bars">
+                      {storageAnalysis.top_dirs.map((dir) => (
+                        <div className="storage-bar-row" key={dir.name}>
+                          <span className="storage-bar-name" title={dir.name}>{dir.name}</span>
+                          <div className="progress storage-bar-track" role="img" aria-label={`${dir.name} 占用 ${dir.human}，占已分析目录 ${Math.round(dirFillPercent(storageAnalysis, dir.bytes))}%`}>
+                            <i style={{ width: `${dirFillPercent(storageAnalysis, dir.bytes)}%` }} />
+                          </div>
+                          <span className="storage-bar-size mono">{dir.human}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : storageBusy ? (
+                    <div className="storage-bars" role="status"><p className="setting-desc">正在统计公共存储顶层目录…</p>{[0, 1, 2].map((i) => <Skeleton key={i} height={22} />)}</div>
+                  ) : (
+                    <div className="inline-empty"><strong>{readySerial ? "暂无目录分析数据" : "连接设备后读取存储"}</strong><span>{deviceControlError ?? "只显示真实返回的目录与大小，不生成示例占用。"}</span></div>
+                  )}
+                  <details className="advanced-disclosure" open={storageToolsOpen} onToggle={(event) => setStorageToolsOpen(event.currentTarget.open)}>
+                    <summary>存储环形图与文件搜索</summary>
+                    <div className="advanced-disclosure-body">
+                  {storageAnalysis?.top_dirs?.length ? <StorageDonut analysis={storageAnalysis} /> : null}
                   <div className="phone-search-row">
                     <input
                       type="search"
@@ -5181,20 +5278,9 @@ function App() {
                       )}
                     </div>
                   )}
-                </div>
-                <div className="card-foot">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => readySerial && void loadStorageAnalysis(readySerial)}
-                    disabled={storageBusy || !readySerial}
-                  >
-                    刷新存储分析
-                  </button>
-                  <span className="spacer" />
-                  <span>分析公共存储顶层目录占用；搜索跳过低权限目录</span>
-                </div>
-              </section>
+                    </div>
+                  </details>
+              </WorkspacePanel>
             ),
           },
           {
@@ -5212,6 +5298,15 @@ function App() {
       }
       case "multi":
         return [
+          {
+            kind: "stats",
+            label: "多端概览",
+            items: [
+              { label: "在线设备", value: check?.devices.filter((device) => device.state === "ready").length ?? "—", hint: check ? `${check.devices.length} 台已发现` : "正在读取设备" },
+              { label: "进行中会话", value: activeSessionCount },
+              { label: "本机任务", value: recentTasks.length, hint: "最近截图、录制与传输" },
+            ],
+          },
           ...(multiCaptureSummary
             ? [{ kind: "note" as const, text: `全部截图结论：${multiCaptureSummary}` }]
             : []),
@@ -5220,10 +5315,15 @@ function App() {
             title: "当前设备",
             tone: 8,
             columns: ["设备", "状态", "通道", "操作"],
+            loading: isChecking && check === null,
+            loadingText: "正在通过 ADB 读取真实设备与授权状态。",
+            error: check?.diagnostic ?? null,
+            onRetry: () => void refreshDevices(),
+            retryLabel: "重新检查设备",
             rows: (check?.devices ?? []).map((device) => ({
               cells: [
                 displayLabels[device.serial] ?? device.label,
-                device.state,
+                <span className={`badge ${device.state === "ready" ? "ok" : device.state === "unauthorized" ? "warn" : "neutral"}`}>{device.state === "ready" ? "已就绪" : device.state === "unauthorized" ? "未授权" : device.state === "offline" ? "离线" : "未知"}</span>,
                 connectionLabel(device) || "—",
                 // X10-132：逐设备快捷操作，直接复用开始镜像 / 截图的真实命令。
                 <span key={device.serial} className="assistant-row-actions">
@@ -5271,62 +5371,74 @@ function App() {
           },
           // X10-159：静态说明移入帮助中心知识库（kb-multi）。
         ];
-      case "mirror":
+      case "mirror": {
+        const mirrorError = launchError ?? sessionError ?? (session?.error ? sessionErrorText(session, "") : null);
+        const qualityLabel = options.quality === "smooth" ? "流畅 · 1024 / 2 Mbps" : options.quality === "sharp" ? "清晰 · 2560 / 16 Mbps" : "均衡 · 1920 / 8 Mbps";
+        const mirrorPower = infoSerial === readySerial ? infoSnapshot?.power ?? null : null;
+        const mirrorParams: [string, string][] = [
+          ["画质", qualityLabel],
+          ["帧率上限", options.max_fps ? `最高 ${options.max_fps} FPS` : "跟随设备（不限）"],
+          ["显示方向", options.rotation === 0 ? "自动跟随手机" : `锁定 ${options.rotation}°`],
+          ["音频", options.camera_source ? "摄像头模式不转发系统音频" : options.audio ? "Android 11+ · 已开启" : "已关闭"],
+          ["输入", `${options.keyboard_uhid ? "键盘直输" : "注入键盘"} · 触摸点${options.show_touches ? "开启" : "关闭"} · 只读${options.read_only ? "开" : "关"}`],
+          ["桌面模式", options.desktop_mode ? "开启" : "关闭"],
+          ["目标 / 通道", `${currentDeviceLabel ?? "未选择设备"} · ${readyDevice ? preferredChannelLabel(readyDevice) : "—"}`],
+          ["视频录制", options.record ? (proEdition ? "已启用" : "专业版未激活") : "未启用"],
+        ];
         return [
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">
-                  <h3 className="card-title">镜像状态</h3>
-                  <span className="spacer" />
-                  <span className={`badge ${sessionActive ? "ok" : "neutral"}`}>{sessionActive ? "会话进行中" : "未开始"}</span>
+              <section className={`device-stage mirror-stage${sessionActive ? " is-live" : ""}`} aria-label="镜像会话概览">
+                <div className="stage-copy">
+                  <div className="stage-eyebrow"><span className={`dot ${sessionActive ? "busy" : "ok"}`} aria-hidden="true" />{sessionActive ? "MIRROR SESSION ACTIVE" : "SESSION READY"}<span>/</span>{readyDevice ? (connectionLabel(readyDevice) ?? "ADB") : "NO DEVICE"}</div>
+                  <div className="stage-device-name">{currentDeviceLabel ?? "尚未连接手机"}</div>
+                  <div className="stage-sub">{capabilities?.android_release ? `Android ${capabilities.android_release}` : "Android 版本待读取"} · 画面在独立镜像窗口中运行</div>
+                  <div className="stage-status">
+                    <span className={`badge ${sessionActive ? "ok" : "neutral"}`}>{sessionActive ? "镜像进行中" : "未开始"}</span>
+                    {session && <span className="badge neutral">阶段 {session.phase} · 首帧{session.first_frame === "reached" ? "已到达" : "未确认"}</span>}
+                  </div>
+                  <div className="stage-metrics">
+                    <div className="stage-metric"><b>{mirrorPower?.battery_level != null ? `${mirrorPower.battery_level}%` : "—"}</b><span>真实电量</span></div>
+                    <div className="stage-metric"><b>{mirrorPower?.storage_free ?? "—"}</b><span>可用存储</span></div>
+                    <div className="stage-metric"><b>{options.max_fps ?? "AUTO"}</b><span>帧率上限</span></div>
+                  </div>
+                  <div className="stage-actions">
+                    <button type="button" className="btn btn-primary" onClick={() => readyDevice ? void startMirroring(readyDevice.serial) : openView("connect")} disabled={isLaunching}>{isLaunching ? "正在启动…" : sessionActive ? "重新启动镜像" : "开始镜像"}</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => void stopMirroring()} disabled={isStopping || activeSessionCount === 0}>结束镜像</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => openView("info")}>设备信息</button>
+                  </div>
                 </div>
-                <div className="card-body">
-                  {/* X10-149：失败原因直接显示在状态行（发起错误 > 会话错误 > 常规状态）。
-                      之前 launchError / sessionError 只渲染在主页状态栈，镜像页点了
-                      「开始镜像」失败时毫无反馈，用户感知为「窗口不显示、没反应」。 */}
-                  {(() => {
-                    const mirrorError = launchError ?? sessionError ?? (session?.error ? sessionErrorText(session, "") : null);
-                    return (
-                      <div className={`mirror-state ${mirrorError ? "error" : ""}`} role={mirrorError ? "alert" : undefined}>
-                        <span className={`dot ${mirrorError ? "off" : sessionActive ? "busy" : "off"}`} aria-hidden="true" />
-                        <strong>{mirrorError ?? statusMessage ?? "尚未开始镜像"}</strong>
-                      </div>
-                    );
-                  })()}
-                  <p className="hint">
-                    {session
-                      ? `阶段：${session.phase} · 首帧：${session.first_frame === "reached" ? "已到达" : "未确认"}`
-                      : "设备授权后即可开始"}
-                    。画面在<b>独立的镜像窗口</b>中打开，本页只负责发起、结束与参数调整，不重复显示画面。
-                  </p>
-                </div>
+                <div className="phone-wrap" aria-hidden="true"><div className="phone-glow" /><div className="phone"><div className="phone-screen"><div className="phone-island" /><div className="phone-clock"><b>{sessionActive ? "LIVE" : "ADB"}</b><span>MIRROR SESSION</span></div></div><div className="phone-nav" /></div></div>
+                <div className="stage-footer"><span>{session ? `SESSION · ${session.phase.toUpperCase()}` : "SESSION · IDLE"}</span><span>LOCAL / NO CLOUD RELAY</span><span>{session?.first_frame === "reached" ? "FIRST FRAME REACHED" : "FIRST FRAME PENDING"}</span></div>
               </section>
             ),
           },
+          ...(mirrorError ? [{ kind: "note" as const, text: mirrorError, kind_of_alert: "danger" as const }] : []),
+          ...(!mirrorError && statusMessage ? [{ kind: "note" as const, text: statusMessage }] : []),
           {
-            kind: "kv",
-            title: "会话参数",
-            tone: 2,
-            items: [
-              ["目标设备", currentDeviceLabel ?? "未选择设备"],
-              ["首选通道", readyDevice ? preferredChannelLabel(readyDevice) : "—"],
-              ["画质", options.quality === "smooth" ? "流畅" : options.quality === "sharp" ? "高清" : "均衡"],
-              ["桌面模式", options.desktop_mode ? "开启" : "关闭"],
-              ["视频录制", options.record ? (proEdition ? "已启用" : "专业版未激活") : "未启用"],
-            ],
+            kind: "custom",
+            children: (
+              <div className="mirror-control-grid">
+                <WorkspacePanel title="会话参数" hint="以下为当前真实设置；完整选项在“设置 → 镜像窗口”中修改。" actions={<button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSettingsGroup("mirror"); openView("settings"); }}>修改参数</button>}>
+                  <dl className="mirror-params">{mirrorParams.map(([label, value]) => <div className="setting-row" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+                </WorkspacePanel>
+                <div className="mirror-side-stack">
+                  <WorkspacePanel title="会话操作" hint="截图与录制不重启镜像；旋转作用于镜像窗口。">
+                    <div className="mirror-action-grid">
+                      <button type="button" className="btn btn-secondary" disabled={!readyDevice || screenshotBusy} onClick={() => readyDevice && void captureScreen(readyDevice.serial)}>{screenshotBusy ? "截图处理中…" : "立即截图"}</button>
+                      <button type="button" className="btn btn-secondary" disabled={recordingBusy} onClick={() => void toggleRecording()}>{recording?.active ? "结束录制" : "开始录制"}</button>
+                      <button type="button" className="btn btn-secondary" onClick={() => { setSettingsGroup("shortcuts"); openView("settings"); }}>旋转快捷键 · {shortcuts.rotate.replace("CommandOrControl", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt")}</button>
+                      <button type="button" className="btn btn-secondary" onClick={() => openView("keymap")}>打开按键映射</button>
+                    </div>
+                  </WorkspacePanel>
+                  <div className="notice alert-warn mirror-protected-note"><span aria-hidden="true">◇</span><span>支付、密码和受 FLAG_SECURE 保护的页面可能显示黑屏，这是 Android 的安全限制，不代表连接失败。</span></div>
+                </div>
+              </div>
+            ),
           },
-          {
-            kind: "actions",
-            actions: [
-              { label: "开始镜像", primary: true, onClick: () => readyDevice ? void startMirroring(readyDevice.serial) : openView("connect"), disabled: isLaunching },
-              { label: "结束镜像", onClick: () => void stopMirroring(), disabled: isStopping || activeSessionCount === 0, danger: true },
-              { label: "设备信息", onClick: () => openView("info") },
-            ],
-          },
-          // X10-159：静态说明移入帮助中心知识库（kb-mirror-protected）。
         ];
+      }
       case "present":
         return [
           {
@@ -5744,8 +5856,8 @@ function App() {
           {
             kind: "custom",
             children: (
-              <div className="files-split">
-                <section className="card">
+              <div className="transfer-layout files-split">
+                <section className="card transfer-files-card">
                   <div className="card-head">                    <h3 className="card-title">手机 → 电脑</h3>
                     {deviceFiles !== null && <span className="badge neutral">{deviceFiles.length} 项</span>}
                     <span className="spacer" />
@@ -5763,16 +5875,22 @@ function App() {
                         <tbody>
                           {transferGroups.flatMap((group) => group.files.map((name) => (
                             <tr key={name}>
-                              <td className="cell-main">{name}</td>
+                              <td className="cell-main">
+                                <span className="file-name">
+                                  <span className="file-icon" aria-hidden="true"><NavIcon d={fileTypeLabel(name) === "图片" ? "M3 5h18v14H3zM7 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4 18l5-5 4 4 3-3 4 4" : fileTypeLabel(name) === "安装包" ? "M12 3v12m-4-4 4 4 4-4M5 20h14" : "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"} /></span>
+                                  <span className="grow"><span className="cell-title truncate" title={name}>{name}</span><span className="cell-sub">{fileTypeLabel(name)} · 大小未读取</span></span>
+                                </span>
+                              </td>
                               <td>{fetchedFiles[name] ? <span className="badge ok">已取回</span> : fetchErrors[name] ?? <span className="badge neutral">可取回</span>}</td>
                               <td data-col="ops">
-                                {fetchingName === name ? "正在取回…" : fetchedFiles[name] ? "完成" : fetchErrors[name] ? (
-                                  <button type="button" className="btn-ghost" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>重试</button>
+                                <span className="ops">
+                                {fetchingName === name ? <span className="hint">正在取回…</span> : fetchedFiles[name] ? <span className="hint">完成</span> : fetchErrors[name] ? (
+                                  <button type="button" className="btn btn-secondary btn-sm" aria-label="重试" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>重试</button>
                                 ) : (
-                                  <button type="button" className="btn-ghost" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>取回到电脑</button>
+                                  <button type="button" className="btn btn-secondary btn-sm" aria-label="取回到电脑" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>取回</button>
                                 )}
-                                {" · "}
-                                <button type="button" className="btn-ghost" disabled={fetchingName !== null} onClick={() => void confirmDeleteDeviceFile(name)}>删除</button>
+                                <button type="button" className="btn btn-danger btn-sm" disabled={fetchingName !== null} onClick={() => void confirmDeleteDeviceFile(name)}>删除</button>
+                                </span>
                               </td>
                             </tr>
                           )))}
@@ -5787,6 +5905,7 @@ function App() {
                     <span>{deviceFiles ? `共 ${deviceFiles.length} 个文件${fetchedCount > 0 ? `，${fetchedCount} 个已取回` : ""}` : ""}</span>
                   </div>
                 </section>
+                <aside className="transfer-side">
                 <section className="card">
                   <div className="card-head"><h3 className="card-title">电脑 → 手机</h3><span className="spacer" /></div>
                   <div className="card-body">
@@ -5796,38 +5915,36 @@ function App() {
                       disabled={!transferDeviceSerial || transferBusy}
                       onClick={() => transferDeviceSerial && void sendFileTo(transferDeviceSerial)}
                     >
-                      把文件拖到这里，或点此选择推送到手机
-                      <small>{transferDeviceSerial ? "推送后需在手机上确认接收" : "连接设备后可用"}</small>
+                      <NavIcon d="M12 16V4m-4 4 4-4 4 4M5 20h14" />
+                      <b>拖入文件，或点击选择</b>
+                      <span>{transferDeviceSerial ? "APK 会进入安装流程，其他文件发送到手机发送区" : "连接设备后可用"}</span>
+                      {transferDeviceSerial && <span className="dropzone-target">目标：{currentDeviceLabel ?? transferDeviceSerial}</span>}
                     </button>
                     <p className="setting-note">文件通道走 ADB，不依赖镜像会话；读取失败会明确报错，不会伪装成「没有文件」。</p>
                   </div>
                 </section>
+                <section className="card clipboard-card">
+                  <div className="card-head"><h3 className="card-title">手动剪贴板</h3><span className="badge neutral">不自动监听</span></div>
+                  <div className="card-body">
+                    {incomingClipboard && (
+                      <div className="alert alert-info" role="status">
+                        <div className="alert-text">
+                          <b>手机发来一段剪贴板文字</b>
+                          <p className="clipboard-preview">{incomingClipboard}</p>
+                        </div>
+                        <div className="alert-actions">
+                          <button type="button" className="btn btn-primary" onClick={() => void acceptIncomingClipboard()}>复制到本机</button>
+                          <button type="button" className="btn btn-secondary" onClick={() => setIncomingClipboard(null)}>忽略</button>
+                        </div>
+                      </div>
+                    )}
+                    <p className="setting-note">仅在点击按钮时读写，不后台监听、不上传。文字在本机与已配对手机之间直传，不进日志。</p>
+                    <button type="button" className="btn btn-secondary" aria-label="发送本机剪贴板到手机" onClick={() => void sendClipboardToPhone()}>发送本机剪贴板</button>
+                    {clipboardNotice && <p className="hint" role="status">{clipboardNotice}</p>}
+                  </div>
+                </section>
+                </aside>
               </div>
-            ),
-          },
-          {
-            kind: "custom",
-            children: (
-              <section className="card">
-                <div className="card-head"><h3 className="card-title">剪贴板（手动）</h3><span className="badge neutral">不自动监听</span><span className="spacer" /></div>
-                <div className="card-body">
-                  {incomingClipboard && (
-                    <div className="alert alert-info" role="status">
-                      <div className="alert-text">
-                        <b>手机发来一段剪贴板文字</b>
-                        <p className="clipboard-preview">{incomingClipboard}</p>
-                      </div>
-                      <div className="alert-actions">
-                        <button type="button" className="btn btn-primary" onClick={() => void acceptIncomingClipboard()}>复制到本机</button>
-                        <button type="button" className="btn btn-secondary" onClick={() => setIncomingClipboard(null)}>忽略</button>
-                      </div>
-                    </div>
-                  )}
-                  <button type="button" className="btn btn-secondary" onClick={() => void sendClipboardToPhone()}>发送本机剪贴板到手机</button>
-                  <p className="setting-note">两端都只在点按钮时读写，不后台监听、不上传；文字仅在本机与已配对手机之间直传，不进日志。写手机剪贴板后手机会有系统提示。</p>
-                  {clipboardNotice && <p className="hint" role="status">{clipboardNotice}</p>}
-                </div>
-              </section>
             ),
           },
           {
@@ -5868,13 +5985,11 @@ function App() {
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">
-                  <h3 className="card-title">手机存储</h3>
-                  {fmEntries !== null && <span className="badge neutral">{visible.length} 项</span>}
-                  <span className="spacer" />
-                </div>
-                <div className="card-body">
+              <WorkspacePanel
+                title="手机存储"
+                hint="浏览公共目录，上传、下载、新建、重命名或删除文件；受 Android 保护的目录无法访问。"
+                actions={<>{fmEntries !== null && <span className="badge neutral">{visible.length} 项</span>}<button type="button" className="btn btn-primary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmUpload(transferDeviceSerial)}>上传到当前目录</button></>}
+              >
                   {/* 面包屑：根目录常显，路径段逐级可点回退。 */}
                   <div className="fm-pathbar" role="navigation" aria-label="当前目录">
                     <button type="button" className="btn-ghost" disabled={!canFm || fmPath === PHONE_FM_ROOT} onClick={() => transferDeviceSerial && void fmGoRoot(transferDeviceSerial)}>
@@ -5891,9 +6006,6 @@ function App() {
                   </div>
                   {/* 工具栏：上传 / 新建文件夹 / 向上 / 刷新。 */}
                   <div className="fm-toolbar">
-                    <button type="button" className="btn btn-primary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmUpload(transferDeviceSerial)}>
-                      上传到当前目录
-                    </button>
                     <button type="button" className="btn btn-secondary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmMkdir(transferDeviceSerial)}>
                       新建文件夹
                     </button>
@@ -5932,17 +6044,11 @@ function App() {
                     />
                   </div>
                   {!transferDeviceSerial ? (
-                    <div className="empty hint">
-                      <p>连接设备并选择「文件传输」后，这里会显示手机公共存储。</p>
-                    </div>
+                    <div className="empty state-empty"><span className="empty-icon" aria-hidden="true">▤</span><h3>连接手机后浏览文件</h3><p>连接设备并授权后，这里会显示手机公共存储；不需要开启镜像会话。</p><button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("connect")}>打开连接与授权</button></div>
                   ) : fmEntries === null ? (
-                    <div className="empty hint">
-                      <p>{fmBusy ? "正在读取目录…" : "尚未读取，点「刷新」查看当前目录。"}</p>
-                    </div>
+                    <div className="empty state-empty" role={fmError ? "alert" : "status"}><span className={`empty-icon${fmBusy ? " state-spinner" : ""}`} aria-hidden="true">{fmBusy ? "" : "▤"}</span><h3>{fmBusy ? "正在读取目录" : fmError ? "目录读取失败" : "尚未读取目录"}</h3><p>{fmError ?? (fmBusy ? "正在通过 ADB 获取真实文件列表。" : "点“刷新”查看当前目录。")}</p>{!fmBusy && <button type="button" className="btn btn-secondary btn-sm" onClick={() => transferDeviceSerial && void loadFmDir(transferDeviceSerial, fmPath)}>重新读取</button>}</div>
                   ) : visible.length === 0 ? (
-                    <div className="empty hint">
-                      <p>{query ? `没有匹配「${fmSearch}」的条目。` : "这个文件夹是空的。"}</p>
-                    </div>
+                    <div className="empty state-empty"><span className="empty-icon" aria-hidden="true">⌕</span><h3>{query ? "没有匹配的条目" : "这个文件夹是空的。"}</h3><p>{query ? `当前目录中没有名称包含「${fmSearch}」的文件或文件夹。` : "可以上传文件，或在当前目录新建文件夹。"}</p>{query && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFmSearch("")}>清除筛选</button>}</div>
                   ) : fmView === "grid" ? (
                     <div className="fm-grid" role="list" aria-label="手机存储目录（宫格视图）">
                       {visible.map((entry) => {
@@ -6036,13 +6142,12 @@ function App() {
                       </table>
                     </div>
                   )}
-                </div>
-                <div className="card-foot">
-                  <span>{fmEntries !== null ? `路径：${fmPath}` : ""}</span>
+                <div className="workspace-panel-footer">
+                  <span className="mono" title={fmPath}>{fmEntries !== null ? fmPath : "尚未读取路径"}</span>
                   <span className="spacer" />
-                  <span className="hint">支持上传 / 下载 / 新建 / 重命名 / 删除；Android/data、Android/obb 与应用私有目录受系统保护，无法管理。</span>
+                  <span>Android/data、Android/obb 与应用私有目录受系统保护。</span>
                 </div>
-              </section>
+              </WorkspacePanel>
             ),
           },
           {
@@ -6111,12 +6216,13 @@ function App() {
           {
             kind: "custom",
             children: (
-              <section className="card gallery-card">
-                <div className="card-head gallery-head">
-                  <h3 className="card-title">相册媒体库</h3>
-                  <span className="badge neutral">{galleryItems === null ? "读取中" : <>{galleryImageCount} <span>张图片</span> · {galleryVideoCount} <span>段视频</span></>}</span>
-                  <span className="spacer" />
-                  <div className="gallery-tools">
+              <WorkspacePanel
+                className="gallery-card"
+                title="相册媒体库"
+                hint={galleryItems === null ? "正在读取真实媒体…" : `${galleryImageCount} 张图片 · ${galleryVideoCount} 段视频 · 缩略图仅在本机缓存`}
+                actions={<div className="gallery-head-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshGallery()} disabled={galleryBusy || !transferDeviceSerial}>{galleryBusy ? "读取中…" : "刷新"}</button><button type="button" className="btn btn-primary btn-sm" onClick={() => void fetchSelectedGalleryFiles()} disabled={galleryBusy || fetchingGalleryPath !== null || gallerySelected.size === 0 || !transferDeviceSerial}>取回所选{gallerySelected.size > 0 ? `（${gallerySelected.size}）` : ""}</button></div>}
+              >
+                <div className="gallery-toolbar">
                     <div className="assistant-chip-row" role="group" aria-label="媒体类型">
                       {([["all", "全部"], ["image", "图片"], ["video", "视频"]] as const).map(([kind, label]) => (
                         <button
@@ -6149,20 +6255,31 @@ function App() {
                       value={galleryQuery}
                       onChange={(event) => setGalleryQuery(event.target.value)}
                     />
-                  </div>
+                </div>
+                <div className="gallery-selection-bar">
+                  <span>已选 <b>{gallerySelected.size}</b> 项{fetchingGalleryPath ? " · 正在逐文件取回，请勿重复操作" : " · 圆圈只用于选择，点击缩略图仍可预览"}</span>
+                  <span className="spacer" />
+                  {gallerySelected.size > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGallerySelected(new Set())}>清除所选</button>}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void fetchAllGalleryFiles()} disabled={galleryBusy || fetchingGalleryPath !== null || !transferDeviceSerial || galleryItems === null || visibleGalleryItems.every((item) => galleryFetched[item.path])}>取回当前筛选</button>
                 </div>
                 {galleryItems !== null && visibleGalleryItems.length > 0 && galleryView === "grid" && (
-                  <div className="card-body tight">
-                    <p className="hint gallery-preview-hint">点击缩略图查看大图或用系统播放器打开视频；缩略图只在本机缓存。{galleryPerf.listMs != null ? `媒体库 ${(galleryPerf.listMs / 1000).toFixed(1)}s${galleryPerf.firstThumbMs != null ? ` · 首图 ${(galleryPerf.firstThumbMs / 1000).toFixed(1)}s` : ""}` : ""}</p>
+                  <div className="gallery-grid-body">
                     <div className="gallery-preview-grid" aria-label="媒体缩略图">
                       {galleryVisible.map((item) => (
+                        <div key={item.path} className={`gallery-card-item${gallerySelected.has(item.path) ? " selected" : ""}`}>
                         <button
-                          key={item.path}
+                          type="button"
+                          className={`gallery-select${gallerySelected.has(item.path) ? " checked" : ""}`}
+                          aria-label={`${gallerySelected.has(item.path) ? "取消选择" : "选择"} ${item.name}`}
+                          aria-pressed={gallerySelected.has(item.path)}
+                          onClick={() => toggleGallerySelected(item.path)}
+                        >{gallerySelected.has(item.path) ? "✓" : ""}</button>
+                        <button
                           type="button"
                           className="gallery-thumb"
                           data-gallery-preview-path={item.path}
                           onClick={() => void openGalleryMedia(item)}
-                          title={item.name}
+                          title={`${item.name} · ${formatBytes(item.size)}`}
                         >
                           {item.kind === "image" ? (
                             galleryPreviewPaths[item.path]
@@ -6180,32 +6297,40 @@ function App() {
                           ) : (
                             <span className="gallery-thumb-video" aria-hidden="true">▶<small>视频</small></span>
                           )}
-                          <span className="gallery-thumb-name">{item.name}</span>
+                          {item.kind === "video" && <span className="gallery-duration-badge">视频</span>}
+                          <span className="gallery-meta"><span className="gallery-meta-dir truncate">{galleryMediaDirectory(item)}</span><time className="gallery-meta-date">{galleryMediaDate(item) ?? "日期未知"}</time><span className="gallery-meta-size">{galleryFetched[item.path] ? "已取回" : formatBytes(item.size)}</span></span>
                         </button>
+                        </div>
                       ))}
                     </div>
                   </div>
                 )}
                 {galleryItems === null || visibleGalleryItems.length === 0 ? (
-                  <div className="empty hint">
-                    <p>{galleryItems === null
-                      ? "尚未读取相册媒体库；连接设备后会自动读取，也可以点「刷新媒体库」。"
-                      : "没有符合当前筛选的照片或视频。"}</p>
+                  <div className="empty state-empty">
+                    <span className={`empty-icon${galleryBusy ? " state-spinner" : ""}`} aria-hidden="true">{galleryBusy ? "" : "▧"}</span>
+                    <h3>{!transferDeviceSerial ? "连接手机后浏览相册" : galleryItems === null ? (galleryBusy ? "正在读取相册媒体库" : "尚未读取相册媒体库") : "没有符合筛选的媒体"}</h3>
+                    <p>{!transferDeviceSerial
+                      ? "连接并授权手机后自动读取图片和视频；不会用示例照片填充。"
+                      : galleryItems === null
+                        ? "连接设备后会自动读取，也可以点“刷新”重新获取真实媒体清单。"
+                        : "试试切换图片/视频类型、清除文件名或目录关键词。"}</p>
+                    {!transferDeviceSerial ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("connect")}>打开连接与授权</button> : galleryItems !== null && galleryQuery && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGalleryQuery("")}>清除搜索</button>}
                   </div>
                 ) : null}
                 {galleryItems !== null && visibleGalleryItems.length > 0 && galleryView === "list" && (
                   <div className="table-wrap" role="region" aria-label="相册媒体库" tabIndex={0}>
                     <table className="table">
                       <thead>
-                        <tr><th>类型</th><th>文件</th><th>来源目录</th><th>状态</th><th data-col="ops">操作</th></tr>
+                        <tr><th>选择</th><th>类型</th><th>文件</th><th>来源目录 / 日期</th><th>状态 / 大小</th><th data-col="ops">操作</th></tr>
                       </thead>
                       <tbody>
                         {galleryVisible.map((item) => (
                           <tr key={item.path}>
+                            <td><input type="checkbox" aria-label={`选择 ${item.name}`} checked={gallerySelected.has(item.path)} onChange={() => toggleGallerySelected(item.path)} /></td>
                             <td><span className="badge neutral">{item.kind === "image" ? "图片" : "视频"}</span></td>
                             <td className="cell-main" title={item.name}>{item.name}</td>
-                            <td title={item.path}>{item.path.replace(/^\/storage\/emulated\/0\//, "/sdcard/").split("/").slice(0, -1).join("/")}</td>
-                            <td>{galleryFetched[item.path] ? <span className="badge ok">已取回</span> : galleryErrors[item.path] ?? <span className="badge neutral">可取回</span>}</td>
+                            <td title={item.path}>{galleryMediaSubtitle(item)}</td>
+                            <td>{galleryFetched[item.path] ? <span className="badge ok">已取回</span> : galleryErrors[item.path] ?? <span className="badge neutral">{formatBytes(item.size)}</span>}</td>
                             <td data-col="ops">
                               <span className="detail-ops">
                                 <button type="button" className="btn-ghost" disabled={!transferDeviceSerial} onClick={() => void openGalleryMedia(item)}>{item.kind === "image" ? "查看" : "播放"}</button>
@@ -6229,13 +6354,12 @@ function App() {
                     </button>
                   </div>
                 )}
-                <div className="card-foot">
-                  <button type="button" className="btn btn-primary" onClick={() => void refreshGallery()} disabled={galleryBusy || !transferDeviceSerial}>刷新媒体库</button>
-                  <button type="button" className="btn btn-secondary" onClick={() => void fetchAllGalleryFiles()} disabled={galleryBusy || fetchingGalleryPath !== null || !transferDeviceSerial || galleryItems === null || visibleGalleryItems.every((item) => galleryFetched[item.path])}>一键取回当前筛选</button>
+                <div className="workspace-panel-footer">
+                  <span>{galleryPerf.listMs != null ? `媒体库 ${(galleryPerf.listMs / 1000).toFixed(1)}s${galleryPerf.firstThumbMs != null ? ` · 首图 ${(galleryPerf.firstThumbMs / 1000).toFixed(1)}s` : ""}` : "文件保存到本机「下载 / MirrorDock / 相册」"}</span>
                   <span className="spacer" />
-                  <span>文件保存到本机「下载 / MirrorDock / 相册」</span>
+                  <span>视频时长未读取，因此不显示时长标记。</span>
                 </div>
-              </section>
+              </WorkspacePanel>
             ),
           },
           // X10-159：静态说明移入帮助中心知识库（kb-gallery），此处只保留动态状态。
@@ -6320,8 +6444,13 @@ function App() {
                       <tbody>
                         {appsVisible.map((app) => (
                           <tr key={app.package}>
-                            <td className="cell-main">{app.name || app.package}</td>
-                            <td className="mono">{app.package}</td>
+                            <td className="cell-main">
+                              <span className="app-row-name">
+                                <span className="app-icon" aria-hidden="true">{appInitial(app.name, app.package)}</span>
+                                <span className="grow"><span className="cell-title">{app.name || app.package}</span><span className="cell-sub app-package-inline mono">{app.package}</span></span>
+                              </span>
+                            </td>
+                            <td className="mono app-package-cell">{app.package}</td>
                             <td data-col="ops">
                               <span className="detail-ops">
                                 {/* X10-134：启动走系统默认入口；卸载先弹显式确认（不可恢复）。 */}
@@ -6380,25 +6509,38 @@ function App() {
           { kind: "note", text: appActionNotice ? `${appActionNotice.error ? "⚠" : "✓"} ${appActionNotice.text}` : `目标设备：${currentDeviceLabel ?? "未选择设备"} · 进度：${batchBusy ? "正在逐个安装…" : "空闲"}` },
         ];
       }
-      case "notify":
+      case "notify": {
+        const visibleNotifications = phoneNotifications.filter((item) => {
+          if (notifyFilter === "code") return Boolean(verificationCode(`${item.title} ${item.text}`));
+          if (notifyFilter === "reply") return Boolean(item.replyable && item.key);
+          return true;
+        });
         return [
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">
-                  <h3 className="card-title">实时通知</h3>
-                  <span className="badge neutral">{phoneNotifications.length} 条</span>
+              <WorkspacePanel
+                title="实时通知"
+                hint={phoneNotifications.length ? `本机收到 ${phoneNotifications.length} 条；筛选只影响显示，不会删除手机通知。` : "手机通知会通过已授权的伴侣通道同步到这里。"}
+                actions={<div className="notify-head-actions"><span className="badge neutral">{visibleNotifications.length} / {phoneNotifications.length} 条</span>{phoneNotifications.length > 0 && <button type="button" className="btn btn-secondary btn-sm danger" onClick={() => void clearNotifications()}>清空全部</button>}</div>}
+              >
+                <div className="notify-toolbar">
+                  <div className="assistant-chip-row" role="group" aria-label="通知筛选">
+                    {([["all", "全部"], ["code", "验证码"], ["reply", "可回复"]] as const).map(([key, label]) => <button key={key} type="button" className={`assistant-chip${notifyFilter === key ? " active" : ""}`} aria-pressed={notifyFilter === key} onClick={() => setNotifyFilter(key)}>{label}</button>)}
+                  </div>
                   <span className="spacer" />
-                  {phoneNotifications.length > 0 && (
-                    <button type="button" className="btn-ghost danger" onClick={() => void clearNotifications()}>清空</button>
-                  )}
+                  <span className="notify-keep-copy">{notifyKeep ? "本机保留已开启 · 最多 50 条" : "默认不保存 · 不上传"}</span>
                 </div>
                 {phoneNotifications.length === 0 ? (
-                  <div className="empty hint">
-                    <p>这一步必须你在手机上授权：Android 只允许应用通过「通知使用权」读取其他应用的通知，电脑端无法代替。请在伴侣 App 打开「通知镜像」并授予读取通知权限，同时保持手机与电脑的常驻连接在线。通知只在本窗口临时展示，不保存、不上传。</p>
+                  <div className="empty state-empty notify-empty">
+                    <span className="empty-icon" aria-hidden="true">◌</span>
+                    <h3>等待手机通知</h3>
+                    <p>这一步必须你在手机上授权：在伴侣 App 打开「通知镜像」并授予「通知使用权」，同时保持手机与电脑的常驻连接在线。电脑端无法代替授权。通知默认只在本窗口临时展示，不保存、不上传。</p>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("connect")}>打开连接与授权</button>
                   </div>
-                ) : phoneNotifications.map((item) => {
+                ) : visibleNotifications.length === 0 ? (
+                  <div className="empty state-empty"><span className="empty-icon" aria-hidden="true">⌕</span><h3>此筛选下没有通知</h3><p>{notifyFilter === "code" ? "当前通知中没有可安全识别的验证码。" : "当前没有支持快捷回复且带有效 key 的通知。"}</p><button type="button" className="btn btn-secondary btn-sm" onClick={() => setNotifyFilter("all")}>查看全部通知</button></div>
+                ) : <div className="notify-list" aria-live="polite">{visibleNotifications.map((item) => {
                   const code = verificationCode(`${item.title} ${item.text}`);
                   return (
                   <div className="notify-row" key={item.key ?? `${item.pkg}-${item.posted}`}>
@@ -6440,6 +6582,9 @@ function App() {
                           </details>
                         )}
                       </div>
+                      {notifReplyNotice && notifReplyNotice.key === item.key && (
+                        <p className={notifReplyNotice.error ? "capability-pending" : "apply-notice"} role="status">{notifReplyNotice.text}</p>
+                      )}
                     </div>
                     <time>{notificationTime(item.posted)}</time>
                     <button
@@ -6462,9 +6607,9 @@ function App() {
                     </button>
                   </div>
                   );
-                })}
+                })}</div>}
                 {notifyNotice && <p className="hint" role="status" style={{ padding: "8px 20px" }}>{notifyNotice}</p>}
-                <div className="card-foot">
+                <div className="notify-privacy-row">
                   <button
                     type="button"
                     className="switch"
@@ -6473,13 +6618,14 @@ function App() {
                     aria-label="本机保留"
                     onClick={toggleNotifyKeep}
                   />
-                  <span>本机保留（最多 50 条，重启后恢复）</span>
+                  <span><b>本机保留通知记录</b><small>最多 50 条，重启应用后恢复；关闭即清除已存记录。通知内容只保存在本机。</small></span>
                 </div>
-              </section>
+              </WorkspacePanel>
             ),
           },
           // X10-159：静态说明移入帮助中心知识库（kb-notify）。
         ];
+      }
       case "pro":
         return [
           { kind: "kv", title: "版本与权益", tone: 3, items: [["当前版本", editionLabel(entitlement?.edition)], ["本机校验", "不需要账号"], ["核心功能", "镜像与文件传输保持免费"], ["录像", proEdition ? "已激活" : "专业版功能"]] },
@@ -6725,8 +6871,10 @@ function App() {
         )}
 
         <div className="assistant-work-head">
-          <h1>{ASSISTANT_VIEWS[view].title}</h1>
-          <span>{ASSISTANT_VIEWS[view].subtitle}</span>
+          <div className="page-heading-copy">
+            <h1>{ASSISTANT_VIEWS[view].title}</h1>
+            <p>{ASSISTANT_VIEWS[view].subtitle}</p>
+          </div>
           <div className="assistant-work-spacer" />
           {FILTERABLE_VIEWS.has(view) && (
             <label className="assistant-work-search">
@@ -6743,7 +6891,7 @@ function App() {
           {(() => {
             const action = viewActionConfig();
             return action ? (
-              <button className={action.className} type="button" aria-label={`页面操作：${action.label}`} onClick={action.onClick}>{action.label}</button>
+              <button className={action.className} type="button" aria-label={`页面操作：${action.label}`} disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
             ) : null;
           })()}
         </div>
@@ -6766,23 +6914,26 @@ function App() {
               const heroBattery = heroPower && heroPower.battery_level !== null
                 ? `${heroPower.battery_level}%${heroPower.charging ? " · 充电中" : ""}`
                 : null;
-              const heroSub = capabilities?.android_release
-                ? `Android ${capabilities.android_release}`
-                : "系统版本可在「设备信息」页读取";
+              const heroAndroid = capabilities?.android_release ? `Android ${capabilities.android_release}` : "Android 版本待读取";
+              const heroModel = primary.label || "Android 设备";
+              const heroSub = `${heroModel} · ${heroAndroid}`;
               const heroChannel = connectionLabel(primary);
               const prefBadge = preferredChannelLabel(primary);
+              const storageUsed = heroPower?.storage_total && heroPower.storage_free
+                ? `${heroPower.storage_total} 总容量 · ${heroPower.storage_free} 可用`
+                : "存储容量待读取";
+              const heroFps = primaryOwned
+                ? ownSession?.first_frame === "reached" ? "画面已出帧" : "等待首帧"
+                : options.max_fps ? `最高 ${options.max_fps} FPS` : "帧率跟随设备";
               return (
-                <div className="device-hero" aria-label="主设备概览">
-                  <div className="hero-phone" aria-hidden="true">
-                    <NavIcon d="M8 3.5h8a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM10.5 17h3" />
-                    {heroBattery !== null && <small>{heroBattery}</small>}
-                  </div>
-                  <div className="hero-id">
-                    {/* X10-159：收藏星标放设备名后面（用户指定）。 */}
-                    <div className="hero-name-row">
-                      <b>{primaryLabel}</b>
+                <>
+                <section className="device-stage" aria-label="主设备概览">
+                  <div className="stage-copy">
+                    <div className="stage-eyebrow"><span className="dot ok" aria-hidden="true" />{primaryOwned ? "MIRROR SESSION ACTIVE" : "DEVICE READY"}<span>/</span>{heroChannel?.toUpperCase() ?? "ADB"}</div>
+                    <div className="stage-device-name">
+                      {primaryLabel}
                       <button
-                        className="text-button fav-toggle"
+                        className="stage-favorite fav-toggle"
                         type="button"
                         aria-label={primaryFavorite ? `取消收藏 ${primaryLabel}` : `收藏 ${primaryLabel}`}
                         title={primaryFavorite ? "取消收藏" : "收藏（最近列表置顶）"}
@@ -6791,36 +6942,65 @@ function App() {
                         {primaryFavorite ? "★" : "☆"}
                       </button>
                     </div>
-                    <span>{heroSub}</span>
-                    <div className="hero-chips">
-                      <span className="badge ok"><span className="dot ok" aria-hidden="true" />{heroChannel ? <>{heroChannel} · <span>已授权</span></> : "已授权"}</span>
-                      {prefBadge && (
-                        <span className="badge neutral" title="本次点「开始镜像」实际会走的通道（USB 更稳）">{prefBadge}</span>
-                      )}
-                      <span className="badge neutral">主设备</span>
+                    <div className="stage-sub">{heroSub}{prefBadge ? ` · ${prefBadge}` : ""}</div>
+                    <div className="stage-status">
+                      <span className="badge ok"><span className="dot ok" aria-hidden="true" />{primaryOwned ? "镜像中" : "已授权"}</span>
+                      <span className="badge neutral">{heroChannel ?? "ADB 直连"}</span>
+                      <span className="badge neutral">无云中继</span>
+                    </div>
+                    <div className="stage-metrics">
+                      <div className="stage-metric"><b>{heroBattery ? heroBattery.split(" · ")[0] : "—"}</b><span>{heroBattery?.includes("充电中") ? "电量 · 充电中" : "电量 · 待读取"}</span></div>
+                      <div className="stage-metric"><b>{heroPower?.storage_free ?? "—"}</b><span title={storageUsed}>{heroPower?.storage_total ? `可用 / ${heroPower.storage_total}` : "存储容量待读取"}</span></div>
+                      <div className="stage-metric"><b>{primaryOwned ? (activeSessionCount > 1 ? `${activeSessionCount} 台` : "LIVE") : (options.max_fps ?? "AUTO")}</b><span>{heroFps}</span></div>
+                    </div>
+                    <div className="stage-actions">
+                      <span className="device-card-actions">{deviceActions(primary, primaryOwned, primaryFavorite, primaryUsbAlt, false)}</span>
+                      <button className="btn btn-secondary btn-sm" type="button" onClick={() => openView("files")}>传输文件</button>
                     </div>
                   </div>
-                  <div className="hero-divider" aria-hidden="true" />
-                  <div className="hero-media">
-                    <span className="tool-ico c2" aria-hidden="true"><NavIcon d="M8 5l11 7-11 7z" /></span>
-                    <div>
-                      <b>{sessionActive
-                        ? (activeSessionCount > 1 ? `镜像会话进行中 · ${activeSessionCount} 台` : "镜像会话进行中")
-                        : "镜像会话未开始"}</b>
-                      <small>画面在独立镜像窗口渲染 · 本机直连，不经过任何服务器</small>
+                  <div className="phone-wrap" aria-hidden="true">
+                    <div className="phone-glow" />
+                    <div className="phone">
+                      <div className="phone-screen">
+                        <div className="phone-island" />
+                        <div className="phone-clock"><b>{heroBattery?.split("%")[0] ? `${heroBattery.split("%")[0]}%` : "ADB"}</b><span>DEVICE CONNECTED</span></div>
+                      </div>
+                      <div className="phone-nav" />
                     </div>
                   </div>
-                  <div className="hero-actions">
-                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => void refreshDevices()} disabled={isChecking}>
-                      {isChecking ? "检查中…" : "重新检查"}
-                    </button>
-                    <span className="device-card-actions">{deviceActions(primary, primaryOwned, primaryFavorite, primaryUsbAlt, false)}</span>
+                  <div className="stage-footer"><span>{primaryOwned ? "SESSION · ACTIVE" : "SESSION · READY"}</span><span>LOCAL / END-TO-END</span><span>SCRCPY 4.1</span></div>
+                </section>
+                {(check?.devices.length ?? 0) > 1 && (
+                  <div className="device-switcher" aria-label="切换当前设备">
+                    {check?.devices.map((device) => {
+                      const label = displayLabels[device.serial] ?? device.label;
+                      return (
+                        <button key={device.serial} type="button" className={`device-chip-card ${device.serial === primary.serial ? "active" : ""}`} aria-pressed={device.serial === primary.serial} onClick={() => { setSelectedSerial(device.serial); try { localStorage.setItem("mirrordock.lastDeviceSerial", device.serial); } catch { /* 本次会话仍可切换 */ } }}>
+                          <NavIcon d="M8 3.5h8a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM10.5 17h3" />
+                          <span><b>{label}</b><small>{connectionLabel(device) ?? device.serial} · {stateCopy[device.state].label}</small></span>
+                          <span className={`dot ${device.state === "ready" ? "ok" : device.state === "unauthorized" ? "warn" : ""}`} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
                   </div>
-                </div>
+                )}
+                </>
               );
             })() : null}
 
-            <section className={`connection-card ${readyDevice && !sessionActive ? "home-guide-ready" : ""}`} aria-live="polite">
+            {!readyDevice && !isChecking && (check?.devices.length ?? 0) === 0 && !check?.diagnostic && (
+              <section className="home-empty-stage surface" aria-label="连接手机引导">
+                <div className="empty-icon"><NavIcon d="M8 3.5h8a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM10.5 17h3" /></div>
+                <h2>连接你的 Android 手机</h2>
+                <p>连接后，这里会显示真实设备状态、电量、存储和镜像入口。USB 与同一局域网无线调试均可使用。</p>
+                <div className="home-empty-actions">
+                  <button className="btn btn-primary" type="button" onClick={() => void refreshDevices()} disabled={isChecking}>重新检查</button>
+                  <button className="btn btn-secondary" type="button" onClick={() => openView("connect")}>查看连接步骤</button>
+                </div>
+              </section>
+            )}
+
+            <section className={`connection-card ${readyDevice && !sessionActive ? "home-guide-ready" : "home-connection-details"}`} aria-live="polite">
               {/* X10-145：组件语言对齐预览——卡头用 card-head + badge，正文用 card-body，
                   状态提示用 alert。文案、状态分支与事件保持原样。 */}
               {/* X10-155：按预览 1:1 复刻——连接卡头不再因就绪设备而隐藏（预览 demo 在
@@ -7081,54 +7261,40 @@ function App() {
 
             {/* X10-159：常用工具/最近任务移出连接卡成为独立模块（用户：这几块应是单独模块且有边距）；
                 安全边界说明移入帮助中心知识库，不再散落在页面底部。 */}
-            {readyDevice && (
-              <div className="home-extra">
-                  <section className="card" aria-label="常用工具">
-                    <div className="card-head"><h3 className="card-title">常用工具</h3></div>
-                    <div className="card-body">
-                      <div className="tool-grid-home">
-                        {HOME_TOOLS.map((tool) => (
-                          <button key={tool.view} className="tool-card" type="button" onClick={() => openView(tool.view)}>
-                            <span className={`tool-ico ${tool.tone}`} aria-hidden="true"><NavIcon d={tool.icon} /></span>
-                            <span><b>{tool.title}</b><small>{tool.hint}</small></span>
-                          </button>
-                        ))}
-                      </div>
+            <div className="home-grid home-extra">
+              <section className="home-tools-panel" aria-label="常用工具">
+                <div className="section-head">
+                  <h2>常用工具</h2>
+                  <div className="actions">{!readyDevice && <button className="btn btn-secondary btn-sm" type="button" onClick={() => openView("connect")}>连接设置</button>}</div>
+                </div>
+                <div className="tool-list">
+                  {HOME_TOOLS.map((tool) => (
+                    <button key={tool.view} className="tool-row" type="button" onClick={() => openView(tool.view)}>
+                      <span className="tool-icon" aria-hidden="true"><NavIcon d={tool.icon} /></span>
+                      <span className="grow"><span className="tool-name">{tool.title}</span><span className="tool-desc">{tool.hint}</span></span>
+                      <span className="arrow" aria-hidden="true">→</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+              <aside className="home-aside">
+                <section className="home-activity" aria-label="最近任务">
+                  <div className="section-head"><h2>最近任务</h2><span className="muted small">本次运行 · 不持久化</span></div>
+                  {recentTasks.length === 0 ? (
+                    <p className="home-empty-activity">本次运行还没有操作记录。截图、安装、录制完成后会显示在这里，只保留最近 8 条。</p>
+                  ) : recentTasks.map((task) => (
+                    <div className="activity" key={task.id}>
+                      <span className={`activity-mark ${task.status === "active" ? "active" : task.status === "failed" ? "failed" : ""}`} aria-hidden="true" />
+                      <div><p>{task.title}</p><time>{task.time} · {task.status === "done" ? "已完成" : task.status === "failed" ? "失败" : "进行中"}</time></div>
                     </div>
-                  </section>
-                  <section className="card" aria-label="最近任务">
-                    <div className="card-head">
-                      <h3 className="card-title">最近任务</h3>
-                      <span className="spacer" />
-                      <span className="badge neutral">本次运行 · 不持久化</span>
-                    </div>
-                    {recentTasks.length === 0 ? (
-                      <div className="card-body tight">
-                        <p className="hint">本次运行还没有操作记录。截图、安装、录制完成后会显示在这里，只保留最近 8 条。</p>
-                      </div>
-                    ) : (
-                      <div className="table-wrap" role="region" aria-label="最近任务列表" tabIndex={0}>
-                        <table className="table">
-                          <thead><tr><th>任务</th><th data-col="secondary">状态</th><th data-col="meta">时间</th></tr></thead>
-                          <tbody>
-                            {recentTasks.map((task) => (
-                              <tr key={task.id}>
-                                <td><b>{task.title}</b></td>
-                                <td data-col="secondary">
-                                  <span className={`badge ${task.status === "done" ? "ok" : task.status === "failed" ? "warn" : "neutral"}`}>
-                                    {task.status === "done" ? "已完成" : task.status === "failed" ? "失败" : "进行中"}
-                                  </span>
-                                </td>
-                                <td data-col="meta">{task.time}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </section>
-              </div>
-            )}
+                  ))}
+                </section>
+                <div className="privacy-line">
+                  <NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" />
+                  <span>无需账号。镜像、音频、剪贴板和文件传输仅在你主动操作时进行；受保护内容可能黑屏，不能绕过系统限制。<button className="text-button" type="button" onClick={() => openView("help")}>查看权限与故障恢复</button></span>
+                </div>
+              </aside>
+            </div>
 
             {/* X10-157：品牌引导按预览改为独立卡片（card-head + card-body），置于连接卡之后。
                 X10-159-8：按用户裁定改回原条件——仅无就绪设备时显示。 */}
@@ -7605,7 +7771,8 @@ function App() {
                     key={group.key}
                     type="button"
                     className={`settings-nav-item${settingsGroup === group.key ? " active" : ""}`}
-                    aria-current={settingsGroup === group.key ? "true" : undefined}
+                    aria-current={settingsGroup === group.key ? "page" : undefined}
+                    aria-controls={`settings-panel-${group.key}`}
                     onClick={() => setSettingsGroup(group.key)}
                   >
                     <span className="ic" aria-hidden="true"><NavIcon d={group.icon} /></span>
@@ -7614,10 +7781,10 @@ function App() {
                 ))}
               </nav>
               <div className="settings-content">
-            <section className={`settings-card theme-settings${settingsGroup === "appearance" ? "" : " panel-hidden"}`} aria-labelledby="theme-settings-title">
+            <section id="settings-panel-appearance" className={`settings-card theme-settings${settingsGroup === "appearance" ? "" : " panel-hidden"}`} aria-labelledby="theme-settings-title">
               {/* X10-157：卡头对齐预览——只一行标题；说明合并为卡底单条 hint。 */}
               <header className="settings-card-head">
-                <h2 id="theme-settings-title">外观主题</h2>
+                <div><h2 id="theme-settings-title">外观主题</h2><p>即时预览并只保存到本机；五套主题均使用同一组语义颜色。</p></div>
               </header>
               <div className="theme-options" role="group" aria-label="外观主题">
                 {UI_THEMES.map((theme) => (
@@ -7628,19 +7795,17 @@ function App() {
                     aria-pressed={uiTheme === theme.key}
                     onClick={() => chooseUiTheme(theme.key)}
                   >
-                    <span className={`theme-swatch swatch-${theme.key}`} aria-hidden="true"><i /><i /><i /></span>
-                    <strong>{theme.label}</strong>
-                    <small>{theme.description}</small>
+                    <span className={`theme-swatch swatch-${theme.key}`} aria-hidden="true"><i /><b /></span>
+                    <span className="theme-option-text"><strong>{theme.label}</strong><small>{theme.description}</small></span>
                   </button>
                 ))}
               </div>
               <p className="setting-note">只改变这台电脑上的 MirrorDock 界面；连接、镜像、文件与授权完全不受影响。主题偏好只保存在本机浏览器存储中，不上传、不需要账号。当前：{themeMeta(uiTheme).label}。</p>
             </section>
 
-            <section className={`settings-card${settingsGroup === "general" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-general" className={`settings-card${settingsGroup === "general" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
-                {/* X10-157：卡头对齐预览（通用 = 单行标题）。 */}
-                <h2>通用</h2>
+                <div><h2>通用</h2><p>语言、登录启动、菜单栏行为与断线恢复；修改立即保存。</p></div>
               </header>
               <div className="settings-rows">
                 {/* X10-160：界面语言切换（中文 / English）；只改本机界面，不动连接与数据。 */}
@@ -7692,10 +7857,10 @@ function App() {
               </div>
             </section>
 
-            <section className={`settings-card${settingsGroup === "mirror" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-mirror" className={`settings-card${settingsGroup === "mirror" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——标题 + badge，会话提示由按钮语义承载。 */}
-                <h2>镜像窗口 <span className="badge neutral">{sessionActive ? "会话中修改需重启镜像窗口" : "开始镜像时生效"}</span></h2>
+                <div><h2>镜像窗口 <span className="badge neutral">{sessionActive ? "会话中修改需重启镜像窗口" : "开始镜像时生效"}</span></h2><p>画质、音频、输入、摄像头、桌面模式与快捷键修饰键；不支持的组合会由后端拒绝。</p></div>
                 <div className="settings-actions">
                   {sessionActive && (
                     <button type="button" className="btn btn-secondary btn-sm" disabled={applyingOptions} onClick={() => void applySessionOptions()}>
@@ -7890,10 +8055,10 @@ function App() {
                 ② 明确显示"下面两项属于哪台设备"
                 ③ 设备列表每行直接显示该设备当前的桌面模式状态，点行即切换编辑对象
                 ④ 只有在一台设备都没有时，才回落全局默认并如实写明。 */}
-            <section className={`settings-card${settingsGroup === "desktop" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-desktop" className={`settings-card${settingsGroup === "desktop" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——标题 + badge「每设备独立」。 */}
-                <h2>按设备设置 · 桌面模式 <span className="badge neutral">每设备独立</span></h2>
+                <div><h2>按设备设置 · 桌面模式 <span className="badge neutral">每设备独立</span></h2><p>选择一台设备后单独配置虚拟屏与启动应用；没有设备时才编辑全局默认。</p></div>
               </header>
               <div className="settings-rows">
                 {desktopPrefDevices.length > 0 ? (
@@ -8001,10 +8166,10 @@ function App() {
               </div>
             </section>
 
-            <section className={`settings-card${settingsGroup === "shortcuts" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-shortcuts" className={`settings-card${settingsGroup === "shortcuts" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——标题 + 卡头恢复默认按钮。 */}
-                <h2>全局快捷键</h2>
+                <div><h2>全局快捷键</h2><p>镜像窗口持有焦点时也可使用；至少包含一个修饰键和一个普通键。</p></div>
                 <div className="settings-actions">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => updateShortcuts({ ...defaultShortcuts })}>恢复默认</button>
                 </div>
@@ -8020,10 +8185,10 @@ function App() {
               <p className="setting-note">格式：修饰键+按键，如 Ctrl+Alt+S。修改立即保存；镜像运行中会自动改用新组合，无需重启。</p>
             </section>
 
-            <section className={`settings-card${settingsGroup === "license" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-license" className={`settings-card${settingsGroup === "license" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——授权状态是真实动态信息，以 badge 承载（版本/许可证/到期一个不丢）。 */}
-                <h2>版本与授权 <span className="badge neutral">{editionLabel(entitlement?.edition)}{proEdition && entitlement?.key_id ? ` · ${entitlement.key_id} · ${expiryText(entitlement.expires_at)}` : ""}</span></h2>
+                <div><h2>版本与授权 <span className="badge neutral">{editionLabel(entitlement?.edition)}{proEdition && entitlement?.key_id ? ` · ${entitlement.key_id} · ${expiryText(entitlement.expires_at)}` : ""}</span></h2><p>核心镜像、截图与文件传输保持免费；授权在本机离线校验，不需要账号。</p></div>
               </header>
               <div className="settings-rows">
                 {proEdition ? (
@@ -8052,10 +8217,10 @@ function App() {
             </section>
 
             {/* 关于：版本、开发者、许可与项目链接（X10-41）。 */}
-            <section className={`settings-card${settingsGroup === "about" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-about" className={`settings-card${settingsGroup === "about" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——单行标题，版本等信息在卡身 setting-note。 */}
-                <h2>关于 MirrorDock</h2>
+                <div><h2>关于 MirrorDock</h2><p>版本、开源许可、隐私边界、项目链接与签名更新。</p></div>
               </header>
               <div className="settings-rows">
                 <p className="setting-note">当前版本：{appVersion || "—"}（测试版）</p>
@@ -8080,9 +8245,9 @@ function App() {
 
             {/* X10-175：运行日志——诊断信息落本机日志文件，复现「功能失效」后导出定位。
                 隐私红线：日志只记运行诊断，不记画面/剪贴板/口令/令牌（前端 logging.ts 过滤）。 */}
-            <section className={`settings-card${settingsGroup === "logs" ? "" : " panel-hidden"}`}>
+            <section id="settings-panel-logs" className={`settings-card${settingsGroup === "logs" ? "" : " panel-hidden"}`}>
               <header className="settings-card-head">
-                <h2>运行日志</h2>
+                <div><h2>运行日志</h2><p>只记录诊断事件，不记录画面、剪贴板、输入口令或访问令牌。</p></div>
               </header>
               <div className="settings-rows">
                 <p className="setting-note">诊断信息写入本机日志文件，用于定位「某个功能在特定时序失效」类问题（例如切换分类无反应）。点击「打开日志目录」可直接查看。</p>
@@ -8108,80 +8273,142 @@ function App() {
 
           {/* -- 帮助 -------------------------------------------------------- */}
           <section className={`tab-panel ${tab === "help" ? "" : "panel-hidden"}`} aria-label="帮助">
-            {/* X10-148：页标题已在上方页头（帮助中心），这里只保留说明行，去掉重复大标题。 */}
-            <div className="page-head">
-              <p className="intro">常用问题都在下面的帮助主题里；联系支持时先在这里预览诊断内容，确认无误后再导出。</p>
+            <div className="help-search">
+              <NavIcon d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35" />
+              <input
+                className="input"
+                type="search"
+                aria-label="搜索帮助主题或错误现象"
+                placeholder="搜索帮助主题或错误现象…"
+                value={helpQuery}
+                onChange={(event) => setHelpQuery(event.target.value)}
+              />
+              {helpQuery && <button type="button" className="help-search-clear" onClick={() => setHelpQuery("")}>清除</button>}
             </div>
+            <p className="help-search-status" role="status" aria-live="polite">
+              {helpSearch
+                ? `找到 ${visibleHelpArticles.length} 个常见问题、${visibleKnowledgeEntries.length} 条功能说明；匹配项已展开`
+                : "全部主题离线可读；展开标题查看具体步骤。"}
+            </p>
 
-            {/* 内置帮助文档：随应用分发、离线可读。默认折叠只显示标题（X10-125）。 */}
-            <div className="help-list">
-              {helpArticles.map((article) => {
-                const expanded = expandedHelpIds.has(article.id);
-                return (
-                  <div className={`card capability-panel help-article ${expanded ? "help-article-open" : ""}`} key={article.id} aria-live="polite">
-                    <button
-                      type="button"
-                      className="card-head help-article-head"
-                      aria-expanded={expanded}
-                      onClick={() => setExpandedHelpIds((previous) => {
+            <section className="help-group" aria-labelledby="help-faq-title">
+              <div className="section-head">
+                <h2 id="help-faq-title">常见问题</h2>
+                <span className="spacer" />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-expanded={visibleHelpArticles.length > 0 && visibleHelpArticles.every((article) => helpSearch ? !helpSearchCollapsedIds.has(article.id) : expandedHelpIds.has(article.id))}
+                  onClick={() => {
+                    if (helpSearch) {
+                      const allOpen = visibleHelpArticles.every((article) => !helpSearchCollapsedIds.has(article.id));
+                      setHelpSearchCollapsedIds(allOpen ? new Set(visibleHelpArticles.map((article) => article.id)) : new Set());
+                      return;
+                    }
+                    setExpandedHelpIds((previous) => {
+                      const allOpen = visibleHelpArticles.every((article) => previous.has(article.id));
+                      const next = new Set(previous);
+                      for (const article of visibleHelpArticles) {
+                        if (allOpen) next.delete(article.id); else next.add(article.id);
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  展开 / 收起本组
+                </button>
+              </div>
+              <div className="help-list" aria-label="常见问题">
+                {visibleHelpArticles.map((article) => {
+                  const expanded = helpSearch ? !helpSearchCollapsedIds.has(article.id) : expandedHelpIds.has(article.id);
+                  return (
+                    <details className="help-article" key={article.id} open={expanded} onToggle={(event) => {
+                      const isOpen = event.currentTarget.open;
+                      if (helpSearch) {
+                        setHelpSearchCollapsedIds((previous) => {
+                          if (previous.has(article.id) === !isOpen) return previous;
+                          const next = new Set(previous);
+                          if (isOpen) next.delete(article.id); else next.add(article.id);
+                          return next;
+                        });
+                        return;
+                      }
+                      setExpandedHelpIds((previous) => {
+                        if (previous.has(article.id) === isOpen) return previous;
                         const next = new Set(previous);
-                        if (next.has(article.id)) { next.delete(article.id); } else { next.add(article.id); }
+                        if (isOpen) next.add(article.id); else next.delete(article.id);
                         return next;
-                      })}
-                    >
-                      <span className="help-article-chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-                      <span className="help-article-title">{article.title}</span>
-                    </button>
-                    {expanded && article.paragraphs.map((paragraph, index) => (
-                      <p className="capability-pending" key={index}>{paragraph}</p>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
+                      });
+                    }}>
+                      <summary><span className="help-article-title">{article.title}</span><span className="help-article-tag">离线指南</span></summary>
+                      <div className="help-article-body">
+                        {article.paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+                      </div>
+                    </details>
+                  );
+                })}
+              </div>
+            </section>
 
-            {/* X10-159：功能说明知识库——原散落在各工具页底部的静态说明条统一收纳在这里。
-                与帮助文章同款折叠交互；动态状态（错误/进度/结果）仍留在对应页面。 */}
-            <div className="kb-section-title">功能说明知识库</div>
-            <div className="kb-list">
-              {knowledgeEntries.map((entry) => {
-                const expanded = expandedKbIds.has(entry.id);
-                return (
-                  <div className={`card capability-panel help-article kb-entry ${expanded ? "help-article-open" : ""}`} key={entry.id}>
-                    <button
-                      type="button"
-                      className="card-head help-article-head"
-                      aria-expanded={expanded}
-                      onClick={() => setExpandedKbIds((previous) => {
+            <section className="help-group" aria-labelledby="help-kb-title">
+              <div className="section-head">
+                <h2 id="help-kb-title">功能说明知识库</h2>
+                <span className="section-count">{visibleKnowledgeEntries.length} 条</span>
+              </div>
+              <div className="help-list kb-list" aria-label="功能说明知识库">
+                {visibleKnowledgeEntries.map((entry) => {
+                  const expanded = helpSearch ? !helpSearchCollapsedIds.has(entry.id) : expandedKbIds.has(entry.id);
+                  return (
+                    <details className="help-article kb-entry" key={entry.id} open={expanded} onToggle={(event) => {
+                      const isOpen = event.currentTarget.open;
+                      if (helpSearch) {
+                        setHelpSearchCollapsedIds((previous) => {
+                          if (previous.has(entry.id) === !isOpen) return previous;
+                          const next = new Set(previous);
+                          if (isOpen) next.delete(entry.id); else next.add(entry.id);
+                          return next;
+                        });
+                        return;
+                      }
+                      setExpandedKbIds((previous) => {
+                        if (previous.has(entry.id) === isOpen) return previous;
                         const next = new Set(previous);
-                        if (next.has(entry.id)) { next.delete(entry.id); } else { next.add(entry.id); }
+                        if (isOpen) next.add(entry.id); else next.delete(entry.id);
                         return next;
-                      })}
-                    >
-                      <span className="help-article-chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-                      <span className="help-article-title">{entry.title}</span>
-                      <span className="badge neutral">{entry.view}</span>
-                    </button>
-                    {expanded && <p className="capability-pending">{entry.text}</p>}
-                  </div>
-                );
-              })}
-            </div>
+                      });
+                    }}>
+                      <summary><span className="help-article-title">{entry.title}</span><span className="help-article-tag">{entry.view}</span></summary>
+                      <div className="help-article-body"><p>{entry.text}</p></div>
+                    </details>
+                  );
+                })}
+              </div>
+            </section>
+            {visibleHelpArticles.length === 0 && visibleKnowledgeEntries.length === 0 && (
+              <div className="empty state-empty">
+                <span className="empty-icon" aria-hidden="true">⌕</span>
+                <h3>没有找到相关说明</h3>
+                <p>试试“授权”“无线”“截图”“通知”或“诊断”等关键词，也可以清除搜索后浏览全部主题。</p>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setHelpQuery("")}>清除搜索</button>
+              </div>
+            )}
 
-            <section className="card connection-card" aria-live="polite">
-              <div className="card-head"><h3 className="card-title">诊断包</h3><span className="badge neutral">仅本机 · 不上传</span></div>
-              <div className="card-body">
-                <p className="hint">仅含版本、系统与最近操作结果（已抹去序列号、配对码与路径）。先预览，确认后才保存；不会自动上传任何内容。</p>
-                <div className="action-row">
-                  <button className="btn btn-secondary btn-sm" type="button" disabled={diagnosticsBusy} onClick={() => void previewDiagnostics()}>
-                    {diagnosticsBusy ? "正在处理…" : diagnostics ? "刷新预览" : "预览诊断内容"}
-                  </button>
-                  <button className="btn btn-secondary btn-sm" type="button" disabled={diagnosticsBusy || !diagnostics} onClick={() => void exportDiagnostics()}>
-                    导出为文件
-                  </button>
-                </div>
+            <section className="support-diagnostic" aria-labelledby="diagnostic-title" aria-live="polite">
+              <span className="support-diagnostic-icon" aria-hidden="true"><NavIcon d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6ZM9 12l2 2 4-4" /></span>
+              <div className="support-diagnostic-copy">
+                <h2 id="diagnostic-title">联系支持前，先预览诊断内容</h2>
+                <p>仅含版本、系统与最近操作结果；已抹去序列号、配对码与路径。不会自动上传，也不包含屏幕帧、剪贴板或密码。</p>
+              </div>
+              <div className="support-diagnostic-actions">
+                <button className="btn btn-secondary btn-sm" type="button" disabled={diagnosticsBusy} onClick={() => void previewDiagnostics()}>
+                  {diagnosticsBusy ? "正在处理…" : diagnostics ? "刷新预览" : "预览诊断内容"}
+                </button>
+                <button className="btn btn-secondary btn-sm" type="button" disabled={diagnosticsBusy || !diagnostics} onClick={() => void exportDiagnostics()}>
+                  导出为文件
+                </button>
+              </div>
               {diagnostics && (
-                <div className="screenshot-result">
+                <div className="diagnostic-preview screenshot-result">
                   <p className="capability-summary">{diagnostics.app_version} · {diagnostics.system} · 镜像引擎{diagnostics.scrcpy_available ? "可用" : "不可用"} · {diagnostics.events.length} 条最近事件</p>
                   {diagnostics.events.length > 0 && (
                     <ul className="transfer-file-list">
@@ -8196,7 +8423,6 @@ function App() {
               )}
               {diagnosticsMessage && <p className="apply-notice" role="status">{diagnosticsMessage}</p>}
               {diagnosticsError && <p className="capability-pending" role="alert">{diagnosticsError}</p>}
-              </div>
             </section>
             {/* X10-159：原底部「隐私承诺」提示条移入上方功能说明知识库（kb-privacy）。 */}
           </section>

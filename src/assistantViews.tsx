@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import { useId, type ReactElement, type ReactNode } from "react";
 
 /**
  * 手机助手视图层（X10-128，X10-142 重构为「安静的诊断台」组件库）。
@@ -55,7 +55,7 @@ export const ASSISTANT_VIEWS: Record<AssistantViewKey, AssistantViewMeta> = {
   home: { key: "home", title: "设备中心", subtitle: "本机设备总览 · 真实连接状态", action: "连接设备" },
   connect: { key: "connect", title: "连接与授权", subtitle: "USB / 无线 ADB / 扫码配对", action: "连接设备" },
   info: { key: "info", title: "设备信息", subtitle: "只读诊断摘要 · 不上传", action: "复制诊断摘要" },
-  multi: { key: "multi", title: "多端", subtitle: "当前设备与会话并发状态", action: "刷新设备" },
+  multi: { key: "multi", title: "多端与会话", subtitle: "查看在线设备和镜像会话，避免重复启动。", action: "刷新设备" },
 
   mirror: { key: "mirror", title: "镜像控制", subtitle: "画面 · 键鼠直输 · 画质预设", action: "开始镜像" },
   present: { key: "present", title: "投屏演示", subtitle: "就绪检查 · 一键开始演示", action: "开始演示" },
@@ -73,7 +73,7 @@ export const ASSISTANT_VIEWS: Record<AssistantViewKey, AssistantViewMeta> = {
 
   notify: { key: "notify", title: "通知中心", subtitle: "实时镜像 · 正文默认不持久化", action: "清空通知" },
   settings: { key: "settings", title: "设置", subtitle: "通用 · 镜像 · 传输 · 隐私", action: "偏好设置" },
-  help: { key: "help", title: "帮助中心", subtitle: "默认折叠 · 点击标题展开", action: "展开全部" },
+  help: { key: "help", title: "帮助中心", subtitle: "离线可用的操作指南、故障恢复和诊断导出。", action: "预览诊断内容" },
   pro: { key: "pro", title: "Pro / 激活", subtitle: "本机校验 · 不需要账号", action: "输入激活码" },
 };
 
@@ -91,11 +91,31 @@ export type AssistantAction = {
 };
 
 export type AssistantRow = { cells: ReactNode[]; filterText?: string };
+export type AssistantStat = { label: string; value: ReactNode; hint?: ReactNode };
+
+/** V4 quick-stats：只展示调用方传入的真实值；未知值由调用方显示「—」。 */
+export function QuickStats({ items, label = "状态概览" }: { items: AssistantStat[]; label?: string }): ReactElement {
+  return (
+    <dl className="quick-stats" aria-label={label}>
+      {items.map((item) => (
+        <div className="quick-stat" key={item.label}>
+          <dt>{item.label}</dt>
+          <dd>{item.value}</dd>
+          {item.hint && <small>{item.hint}</small>}
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export type AssistantSection =
   | { kind: "devices"; title?: string; hint?: string; devices: ReactNode[] }
   | { kind: "tools"; title?: string; hint?: string; tools: ReactNode[] }
-  | { kind: "table"; title: string; columns: string[]; rows: AssistantRow[]; tone?: number; empty?: string }
+  | { kind: "stats"; items: AssistantStat[]; label?: string }
+  | {
+      kind: "table"; title: string; columns: string[]; rows: AssistantRow[]; tone?: number; empty?: string;
+      loading?: boolean; loadingText?: string; error?: string | null; onRetry?: () => void; retryLabel?: string;
+    }
   | { kind: "kv"; title: string; items: [string, ReactNode][]; tone?: number; two?: boolean }
   | { kind: "actions"; actions: AssistantAction[]; tone?: number }
   | { kind: "note"; text: string; tone?: number; kind_of_alert?: "info" | "warn" | "danger" }
@@ -132,7 +152,10 @@ function Card({
 
 function AssistantSectionView({ section, filter }: { section: AssistantSection; filter: string }): ReactElement | null {
   const query = filter.trim().toLowerCase();
+  const tableTitleId = useId();
   switch (section.kind) {
+    case "stats":
+      return <QuickStats items={section.items} label={section.label} />;
     case "devices":
       return (
         <section className="assistant-block">
@@ -159,34 +182,55 @@ function AssistantSectionView({ section, filter }: { section: AssistantSection; 
         : section.rows;
       const columnCount = section.columns.length;
       return (
-        <section className="card">
-          <div className="card-head">
-            <h3 className="card-title">{section.title}</h3>
+        <div className="data-section">
+          <div className="section-head">
+            <h2 id={tableTitleId}>{section.title}</h2>
             <span className="spacer" />
+            <span className="section-count">{rows.length} 项</span>
           </div>
-          {rows.length === 0 ? (
-            <div className="empty hint">
-              <p>{section.empty ?? "没有匹配内容"}</p>
+          {section.loading && rows.length === 0 ? (
+            <div className="empty state-empty" role="status" aria-live="polite">
+              <span className="state-spinner" aria-hidden="true" />
+              <h3>正在读取</h3>
+              <p>{section.loadingText ?? "正在获取真实数据，请稍候。"}</p>
+            </div>
+          ) : section.error && rows.length === 0 ? (
+            <div className="empty state-empty state-empty-error" role="alert">
+              <span className="empty-icon" aria-hidden="true">!</span>
+              <h3>暂时无法读取</h3>
+              <p>{section.error}</p>
+              {section.onRetry && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={section.onRetry}>
+                  {section.retryLabel ?? "重新读取"}
+                </button>
+              )}
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="empty state-empty">
+              <span className="empty-icon" aria-hidden="true">∅</span>
+              <h3>{query ? "没有匹配内容" : "暂时没有数据"}</h3>
+              <p>{query ? `没有符合「${filter.trim()}」的记录，请更换关键词。` : section.empty ?? "这里会在有真实数据后显示内容。"}</p>
             </div>
           ) : (
-            <div className="table-wrap" role="region" aria-label={section.title} tabIndex={0}>
+            <div className="table-wrap" role="region" aria-labelledby={tableTitleId} tabIndex={0}>
               <table className="table">
+                <caption>{section.title}</caption>
                 <thead>
                   <tr>{section.columns.map((column, index) => (
-                    <th scope="col" key={column} data-col={index === columnCount - 1 && columnCount > 2 ? "ops" : undefined}>{column}</th>
+                    <th scope="col" key={`${column}-${index}`} data-col={index === columnCount - 1 && columnCount > 2 ? "ops" : undefined}>{column}</th>
                   ))}</tr>
                 </thead>
                 <tbody>
                   {rows.map((row, index) => (
                     <tr key={index}>{row.cells.map((cell, cellIndex) => (
-                      <td key={cellIndex} className={cellIndex === 0 ? "cell-main" : undefined}>{cell}</td>
+                      <td key={cellIndex} className={cellIndex === 0 ? "cell-main" : undefined} data-label={section.columns[cellIndex]}>{cell}</td>
                     ))}</tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-        </section>
+        </div>
       );
     }
     case "kv":

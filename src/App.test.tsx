@@ -2,7 +2,7 @@
 // 组件测试通过 vi.mock 拦截 Tauri 命令面：这里验证的是前端的**呈现契约**——
 // 七种会话状态不得塌缩成一句"连接失败"、未知能力必须如实显示"未知"。
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -141,6 +141,10 @@ beforeEach(() => {
   localStorage.clear();
   invokeMock.mockReset();
   invokeMock.mockImplementation(baseInvoke);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 // X10-111（B+C）：USB 优先判定——首选通道徽标 + 「改用有线」提示。
@@ -665,6 +669,90 @@ describe("App rendering", () => {
     expect(within(notifyButton).getByText("50")).toBe(badge);
   });
 
+  it("notification_filters_only_visible_rows_and_keeps_all_history_when_cleared", async () => {
+    localStorage.setItem("mirrordock.notifyKeep", "1");
+    localStorage.setItem("mirrordock.notifyLog", JSON.stringify([
+      { pkg: "com.tencent.mm", app: "微信", title: "项目组", text: "今晚评审改到 20:00", posted: Date.now(), key: "n1", replyable: true },
+      { pkg: "com.android.mms", app: "信息", title: "验证码", text: "登录验证码 483920，五分钟内有效", posted: Date.now(), key: "n2", replyable: true },
+      { pkg: "com.example.news", app: "资讯", title: "系统通知", text: "你关注的创作者发布了新作品", posted: Date.now(), key: "n3", replyable: false },
+    ]));
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
+    expect(await screen.findByText(/项目组：今晚评审改到 20:00/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "验证码" }));
+    expect(screen.getByText(/登录验证码 483920/)).toBeInTheDocument();
+    expect(screen.queryByText(/今晚评审改到 20:00/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/你关注的创作者发布了新作品/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "可回复" }));
+    expect(screen.queryByText(/今晚评审改到 20:00/)).toBeInTheDocument();
+    expect(screen.getByText(/登录验证码 483920/)).toBeInTheDocument();
+    expect(screen.queryByText(/你关注的创作者发布了新作品/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    expect(screen.getByText(/今晚评审改到 20:00/)).toBeInTheDocument();
+    expect(screen.getByText(/你关注的创作者发布了新作品/)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("mirrordock.notifyLog") ?? "[]")).toHaveLength(3);
+  });
+
+  it("notification_reply_and_clear_call_the_companion_and_report_success", async () => {
+    localStorage.setItem("mirrordock.notifyKeep", "1");
+    localStorage.setItem("mirrordock.notifyLog", JSON.stringify([
+      { pkg: "com.tencent.mm", app: "微信", title: "项目组", text: "今晚评审", posted: Date.now(), key: "n1", replyable: true },
+    ]));
+    invokeMock.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "companion_notification_reply") return Promise.resolve(true);
+      if (cmd === "companion_notification_clear") {
+        expect(args).toEqual({ key: "n1" });
+        return Promise.resolve(true);
+      }
+      return baseInvoke(cmd);
+    });
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
+
+    fireEvent.click(await screen.findByText("快捷回复"));
+    const input = await screen.findByPlaceholderText("回复 微信…");
+    fireEvent.change(input, { target: { value: "收到，马上处理" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(await screen.findByText("回复已发送到手机。")).toBeInTheDocument();
+    await waitFor(() => {
+      const call = invokeMock.mock.calls.find(([cmd]) => cmd === "companion_notification_reply");
+      expect(call?.[1]).toMatchObject({ key: "n1", text: "收到，马上处理" });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "清除此通知并同步到手机" }));
+    expect(await screen.findByText("已清除该通知，手机同步移除。")).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".notify-row")).not.toBeInTheDocument());
+  });
+
+  it("settings_groups_expose_their_own_heading_and_panel_relationship", async () => {
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
+    const groups = [
+      ["外观主题", "外观主题", "settings-panel-appearance"],
+      ["通用", "通用", "settings-panel-general"],
+      ["镜像窗口", "镜像窗口", "settings-panel-mirror"],
+      ["设备与桌面模式", "按设备设置 · 桌面模式", "settings-panel-desktop"],
+      ["全局快捷键", "全局快捷键", "settings-panel-shortcuts"],
+      ["版本与授权", "版本与授权", "settings-panel-license"],
+      ["关于 MirrorDock", "关于 MirrorDock", "settings-panel-about"],
+      ["运行日志", "运行日志", "settings-panel-logs"],
+    ] as const;
+    for (const [navName, headingName, panelId] of groups) {
+      const button = within(document.querySelector(".settings-nav") as HTMLElement).getByRole("button", { name: new RegExp(navName) });
+      expect(button).toHaveAttribute("aria-controls", panelId);
+      fireEvent.click(button);
+      const panel = document.getElementById(panelId);
+      expect(panel).not.toHaveClass("panel-hidden");
+      expect(panel?.querySelector("h2")?.textContent).toContain(headingName);
+    }
+  });
+
   it("switches_i4_style_function_views_and_keeps_unimplemented_capabilities_honest", async () => {
     render(<App />);
     // X10-153：侧栏改为重构预览结构（side-scroll 内多组静态导航），用侧栏 aside 作用域。
@@ -692,7 +780,7 @@ describe("App rendering", () => {
     // 没有设备时依然诚实：提示尚未读取，不伪造照片列表。
     fireEvent.click(within(sidebar).getByRole("button", { name: "相册" }));
     expect(await screen.findByRole("heading", { name: "相册媒体库" })).toBeInTheDocument();
-    expect(screen.getByText(/尚未读取相册媒体库/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "连接手机后浏览相册" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "视频" })).toBeInTheDocument();
 
     // X10-134：应用管理升级为启动/卸载；卸载需要显式确认，旧「只读」文案已下线。
@@ -774,6 +862,35 @@ describe("App rendering", () => {
     expect(localStorage.getItem("mirrordock.desktopPrefs")).toBeNull();
   });
 
+  it("help_search_filters_both_knowledge_groups_and_restores_collapsed_state", async () => {
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "帮助中心" }));
+
+    const search = await screen.findByRole("searchbox", { name: "搜索帮助主题或错误现象" });
+    const authorizationSummary = screen.getByText("为什么需要授权");
+    const authorizationDetails = authorizationSummary.closest("details");
+    expect(authorizationDetails).not.toBeNull();
+    expect(authorizationDetails).not.toHaveAttribute("open");
+
+    fireEvent.click(authorizationSummary);
+    await waitFor(() => expect(authorizationDetails).toHaveAttribute("open"));
+
+    fireEvent.change(search, { target: { value: "无线调试" } });
+    expect(screen.getByText("无线连接（不用数据线）").closest("details")).toHaveAttribute("open");
+    expect(screen.queryByText("三步开始镜像")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/找到 \d+ 个常见问题/).length).toBe(1);
+
+    fireEvent.change(search, { target: { value: "不存在的帮助主题-zzz" } });
+    expect(await screen.findByRole("heading", { name: "没有找到相关说明" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+
+    expect(search).toHaveValue("");
+    expect(screen.getByText("三步开始镜像")).toBeInTheDocument();
+    expect(authorizationDetails).toHaveAttribute("open");
+    expect(screen.getByText("无线连接（不用数据线）").closest("details")).not.toHaveAttribute("open");
+  });
+
   it("diagnostics_panel_previews_before_export_and_never_lists_secrets", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "diagnostics_preview") {
@@ -802,12 +919,13 @@ describe("App rendering", () => {
     expect(exportButton).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "预览诊断内容" }));
-    expect(await screen.findByText(/0\.1\.0-test/)).toBeInTheDocument();
-    expect(await screen.findByText(/镜像引擎可用/)).toBeInTheDocument();
+    const diagnosticRegion = screen.getByRole("region", { name: "联系支持前，先预览诊断内容" });
+    expect(await within(diagnosticRegion).findByText(/0\.1\.0-test/)).toBeInTheDocument();
+    expect(within(diagnosticRegion).getByText(/镜像引擎可用/)).toBeInTheDocument();
     // 预览出现后导出可用。
     expect(exportButton).toBeEnabled();
     // 界面明确告知不会自动上传。
-    expect(screen.getByText(/不会自动上传任何内容/)).toBeInTheDocument();
+    expect(within(diagnosticRegion).getByText(/不会自动上传/)).toHaveTextContent(/屏幕帧、剪贴板或密码/);
   });
 
   it("shows_setup_steps_and_brand_guidance_when_no_device_is_connected", async () => {
@@ -1455,6 +1573,47 @@ describe("file transfer presentation (X10-75)", () => {
   });
 });
 
+describe("gallery batch retrieval", () => {
+  it("retrieves_only_selected_media_and_reports_success_count", async () => {
+    class ObserverMock {
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+    }
+    vi.stubGlobal("IntersectionObserver", ObserverMock);
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "check_adb_devices") {
+        return Promise.resolve(adbCheck({ devices: [testDevice("phone", "Pixel 8", "ready")] }));
+      }
+      if (cmd === "list_gallery_media") {
+        return Promise.resolve([
+          { id: "a", name: "A.jpg", path: "/storage/emulated/0/DCIM/Camera/A.jpg", kind: "image", dateAdded: 1734000000, size: 2048 },
+          { id: "b", name: "B.jpg", path: "/storage/emulated/0/DCIM/Camera/B.jpg", kind: "image", dateAdded: 1734000100, size: 4096 },
+        ]);
+      }
+      if (cmd === "fetch_gallery_media") {
+        return Promise.resolve({ file_name: "A.jpg", path: "/tmp/A.jpg", bytes: 2048 });
+      }
+      if (cmd === "list_device_files") return Promise.resolve([]);
+      return baseInvoke(cmd);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "相册" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "选择 A.jpg" }));
+    fireEvent.click(screen.getByRole("button", { name: "选择 B.jpg" }));
+    fireEvent.click(screen.getByRole("button", { name: "取回所选（2）" }));
+
+    expect(await screen.findByText(/取回所选结束：2\/2 个成功/)).toBeInTheDocument();
+    const pulls = invokeMock.mock.calls.filter(([cmd]) => cmd === "fetch_gallery_media");
+    expect(pulls).toHaveLength(2);
+    expect(pulls.map(([, args]) => args)).toMatchObject([
+      { serial: "phone", path: "/storage/emulated/0/DCIM/Camera/A.jpg", name: "A.jpg" },
+      { serial: "phone", path: "/storage/emulated/0/DCIM/Camera/B.jpg", name: "B.jpg" },
+    ]);
+  });
+});
+
 describe("file management (X10-166)", () => {
   function withPhoneEntries(entries: unknown[], extra?: (cmd: string) => Promise<unknown> | undefined) {
     invokeMock.mockImplementation((cmd: string) => {
@@ -1510,6 +1669,38 @@ describe("file management (X10-166)", () => {
     await openFileManager();
 
     expect(await screen.findByText("这个文件夹是空的。")).toBeInTheDocument();
+  });
+
+  it("opens_a_directory_and_retries_a_failed_read_with_the_same_path", async () => {
+    let attempts = 0;
+    invokeMock.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "check_adb_devices") {
+        return Promise.resolve(adbCheck({ devices: [testDevice("phone", "Pixel 8", "ready")] }));
+      }
+      if (cmd === "list_device_files") return Promise.resolve([]);
+      if (cmd === "list_phone_dir") {
+        const path = (args as { path?: string }).path;
+        if (path?.endsWith("/Download")) return Promise.resolve([]);
+        attempts += 1;
+        return attempts === 1 ? Promise.reject("目录暂时无法读取") : Promise.resolve([
+          { name: "Download", kind: "dir", size: 0, modified: 1735689600 },
+        ]);
+      }
+      return baseInvoke(cmd);
+    });
+    await openFileManager();
+
+    expect(await screen.findByText("目录读取失败")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    const download = await screen.findByRole("button", { name: /Download/ });
+    fireEvent.click(download);
+
+    await waitFor(() => {
+      const calls = invokeMock.mock.calls.filter(([cmd]) => cmd === "list_phone_dir");
+      expect(calls[calls.length - 1]?.[1]).toMatchObject({ serial: "phone", path: "/storage/emulated/0/Download" });
+    });
+    expect(await screen.findByText("这个文件夹是空的。")).toBeInTheDocument();
+    expect(attempts).toBe(2);
   });
 });
 
@@ -1608,14 +1799,14 @@ describe("device control (X10-168)", () => {
     withInfoDevice();
     await openInfo();
 
-    expect(await screen.findByText("设备控制与性能")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "亮度、音量与性能采样" })).toBeInTheDocument();
     await waitFor(() => {
       const call = invokeMock.mock.calls.find(([cmd]) => cmd === "device_info_snapshot");
       expect(call?.[1]).toMatchObject({ serial: "phone" });
     });
-    // 性能指标用真实数据渲染（非演示）。
-    expect(await screen.findByText("14.5%")).toBeInTheDocument();
-    expect(await screen.findByText("1953 / 3906 MB")).toBeInTheDocument();
+    // 性能指标用真实数据渲染（非演示）；顶部概览与详细采样会各显示一次。
+    expect((await screen.findAllByText("14.5%")).length).toBeGreaterThan(0);
+    expect(screen.getByText("1953 / 3906 MB")).toBeInTheDocument();
   });
 
   it("brightness_slider_commits_set_device_brightness", async () => {
@@ -1682,15 +1873,15 @@ describe("storage & file search (X10-169)", () => {
     withStorageDevice();
     await openInfo();
 
-    expect(await screen.findByText("存储分析与文件搜索")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "公共存储占用" })).toBeInTheDocument();
     // X10-183：顶层目录占用来自独立 storage_analysis（du 已移出快照）。
     await waitFor(() => {
       const call = invokeMock.mock.calls.find(([cmd]) => cmd === "storage_analysis");
       expect(call?.[1]).toMatchObject({ serial: "phone" });
     });
-    expect(await screen.findByText("1.2G")).toBeInTheDocument();
-    expect(await screen.findByText("345M")).toBeInTheDocument();
-    expect(await screen.findByText("Android")).toBeInTheDocument();
+    expect((await screen.findAllByText("1.2G")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("345M").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Android").length).toBeGreaterThan(0);
   });
 
   it("runs_file_search_and_lists_results", async () => {
@@ -1704,7 +1895,7 @@ describe("storage & file search (X10-169)", () => {
     });
     await openInfo();
 
-    await screen.findByText("存储分析与文件搜索");
+    await screen.findByRole("heading", { name: "公共存储占用" });
     const input = await screen.findByRole("searchbox", { name: "手机文件搜索" });
     fireEvent.change(input, { target: { value: "report" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
@@ -1722,7 +1913,7 @@ describe("storage & file search (X10-169)", () => {
     });
     await openInfo();
 
-    await screen.findByText("存储分析与文件搜索");
+    await screen.findByRole("heading", { name: "公共存储占用" });
     const input = await screen.findByRole("searchbox", { name: "手机文件搜索" });
     fireEvent.change(input, { target: { value: "nothing" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
