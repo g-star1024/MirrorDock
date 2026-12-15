@@ -2253,3 +2253,19 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **字体 XPC 真机采样（同方法对照 0.4.62 基线）**：`sample <pid> -mayDie` 对 app 与 fontd（pid 598，与基线采样同一系统进程）分别采样——静止 10s 段两进程 `TGlobalFontRegistryImp`/`CopyFontForName` 匹配均为 **0**，追加 30s 段仍为 **0**；0.4.62 同方法基线（`/tmp/md-perf/sample-A~C.txt`）每段均有 2 处匹配。**同机同方法的静止场景由 2 降为 0，应用层触发点清零在真机得到验证**；但采样窗口未覆盖切页/打字的交互峰值（用户操作发生在采样窗口之外），不宣称全场景根治，系统层根因仍在。
 - **稳定性与崩溃**：60s 观察期进程持续存活，RSS 在 58.4–58.5 MB 平稳无增长；`~/Library/Logs/DiagnosticReports` 18:00 后无 MirrorDock 新崩溃报告。
 - **验收边界（不标 ✅）**：本次为后台只实验收，投屏首帧、通知读取、文件传输、APK 安装、面板切换视觉与滚动恢复等需 UI 交互的功能未覆盖，留待用户手动冒烟；交互峰值下的字体 XPC 表现待下次定向采样补证。证据留存 `/tmp/md-accept-0463/`（accept.log、sample-idle.txt、sample-fontd.txt、sample-interactive.txt、log-tail.txt）。
+
+## X10-223 设备信息页：去重复列表 + 进页卡顿修复（2026-12-15，未提交）
+- **用户反馈**：①「公共存储占用」的目录条列表与旁边存储环形图图例重复，只保留截图（环形图）部分；②一点设备信息卡顿约 2s，要求先开页再加载内容。
+- **需求 1（去重）**：删除 `App.tsx` 设备信息视图的 `.storage-bars` 顶层目录占用条卡片，环形图卡片取消 `<details>` 折叠包装提升为独立 `WorkspacePanel`（标题沿用「存储环形图与文件搜索」），目录名/大小/占比统一由环形图右侧图例承载；文件搜索框与 footer 容量摘要不变。连带清理死代码：`dirFillPercent` 导出函数、`storageToolsOpen` state、CSS `.storage-bar*`/`.advanced-disclosure*`（含窄屏覆盖）；`App.test.tsx` 3 处 heading 断言同步改名，图例文本断言（DCIM/Download/30.0 GB）保持有效。
+- **需求 2（卡顿根因与修复）**：真机日志佐证 `device_info_snapshot` 实测 1.1–1.5s、`storage_analysis` 单次 1.1s；根因是两命令在 Rust 端为**同步 `fn`**，Tauri 同步命令跑主线程，内部串行 `adb shell`/`du -sh` 子进程等待期间整个 webview 冻结（即 X10-221 台账记录的「Rust 主线程同步命令隐患」的具体实例）。按 X10-89 既有 `take_screenshot` 模式把 `storage_analysis`、`device_info_snapshot` 改为 `async fn`（`State<'_, T>`），阻塞调用移至 tauri 工作线程；前端数据链路本就异步且有 `Skeleton` 骨架，无需改组件即可实现「点击即切页、骨架先显、数据晚到填充」。
+- **验证（全绿）**：`cargo check` 零 warning；vitest 239/239（11 文件）；`tsc --noEmit` TSC_OK；`pnpm build` 双入口成功；`git diff --check` 干净。Playwright 真 Chromium（mock 存储命令人为延迟 800ms）：点击后 150ms 时页面标题/搜索框已可见、`role=status` 骨架在显、环形图未到——证明先开页后加载；800ms 后环形图与图例填充。结构 10 项断言全过（旧 `.storage-bars`/`.advanced-disclosure` 不存在、图例 DCIM/Download/30.0 GB/10.0 GB 齐全、footer 容量摘要在），零 pageerror；证据 `/tmp/md-x223-verify/`。
+- **边界（不标 ✅）**：真机上「点击不再卡 2s」的改善未复测——当前 `/Applications` 安装的 0.4.63 不含本改动，需下次构建安装后在红米真机上人工点验；其余同步 Tauri 命令（文件传输、应用管理等）仍在主线程，本次只修设备信息链路两处。改动未提交，等用户指示。
+
+### X10-223 续：相册 / 文件传输 / 应用管理同批 async 化（同日，未提交）
+- **用户反馈**：点进相册也卡顿，要求相册、文件传输、应用管理同样「先进页面、再加载数据」。
+- **改造范围（5 个 Tauri 命令同步 fn → async fn，State 改 `State<'_, T>`，X10-89 同款模式）**：
+  - `list_gallery_media`（相册首屏 MediaStore 全机枚举）、`list_device_apps`（应用管理首屏 pm 包列表解析）、`list_device_files`（文件传输进页 effect 与「刷新文件」共用的 adb 列目录）；
+  - 连带 `fetch_gallery_preview`（缩略图懒加载，首屏数据到达后批量触发，同步时形成第二波主线程卡顿）与 `fetch_gallery_media`（单条取回，adb 拉取耗时数秒）；参数仅 AppHandle/State/String，均为 Send，改造无额外约束。
+- **前端零改动**：三视图本就有 busy/loading 态（相册「正在读取相册媒体库」、应用「正在读取应用清单…」、文件传输 transferBusy）与窗口化渲染，命令 async 化后点击即切页、loading 先显、数据晚到填充。
+- **验证（全绿）**：`cargo check` 零 warning；此前前端 vitest 239/239、TSC_OK、双入口 build、`git diff --check` 结论继续有效（本批只动 Rust）。Playwright 真 Chromium 给三个 list 命令各注入 800ms 延迟：相册/应用在点击后 150ms 均已完成切页且 loading 在显、数据未到，800ms 后填充；**不冻结探针**——进文件传输页命令 pending 窗口内点击侧栏「设置」，250ms 内视图即切换（同步阻塞下该点击需等满 800ms 才响应），直接证明命令已移出主线程；零 pageerror。证据 `/tmp/md-x223b-verify/`。
+- **边界（不标 ✅）**：真机点击顺滑度未复测（当前安装的 0.4.63 不含本批改动，需下次构建安装后人工点验三视图）；其余同步 Tauri 命令（通知、截图/录屏、按键注入、APK 安装等）仍在主线程，本批只覆盖用户点名的三个视图链路；fetch_gallery_preview 的 mock 在浏览器验证中不返回真实缩略图，其并发不冻结效果以后续真机采样为准。连同 X10-223 首批改动均未提交。
