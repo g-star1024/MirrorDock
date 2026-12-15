@@ -62,7 +62,8 @@ import {
   type ReplayScript,
   type ReplayStep,
 } from "./inputAutomation";
-import QRCode from "qrcode";
+// X10-219：qrcode（minified 后约 60KB+）只在两个配对流程里用到，改为动态 import
+// 拆出独立 chunk，首屏不下载、不解析；用到时才按需加载。
 import "./App.css";
 
 type DeviceState = "ready" | "unauthorized" | "offline" | "unknown";
@@ -383,13 +384,22 @@ async function copyCodeToClipboard(code: string): Promise<boolean> {
   }
 }
 
-/** 通知时间展示：当天的只显示时刻，跨天带日期。 */
+/** 通知时间展示：当天的只显示时刻，跨天带日期。posted 缺失/非法时不渲染 1970 年时间。 */
 export function notificationTime(posted: number, now: number = Date.now()): string {
+  if (!Number.isFinite(posted) || posted <= 0) return "";
   const date = new Date(posted);
   const pad = (n: number) => String(n).padStart(2, "0");
   const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const sameDay = new Date(now).toDateString() === date.toDateString();
   return sameDay ? hm : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+}
+
+/**
+ * 通知去重身份：伴侣重连或通道重复推送时，同一条通知可能多次到达。
+ * 有后端 key 时以 key 为准；无 key 的旧通道用 包名+时间+标题 组合兜底。
+ */
+export function notificationIdentity(n: PhoneNotification): string {
+  return n.key ? `key:${n.key}` : `noid:${n.pkg}:${n.posted}:${n.title}`;
 }
 // 安装 APK 的回执：summary 是后端把 adb 结论解析后的可读结果。
 type ApkInstallReceipt = { file_name: string; bytes: number; summary: string };
@@ -1112,7 +1122,7 @@ type RecentTask = { id: number; title: string; status: "done" | "failed" | "acti
 
 // 左侧导航（参照 ToDesk / UU 远程的分栏布局）。每个面板都常驻渲染、由 CSS
 // 控制显隐：切换导航不销毁任何状态（输入框内容、上传结果都不丢）。
-type TabKey = "home" | "tools" | "wireless" | "settings" | "help";
+type TabKey = "home" | "wireless" | "settings" | "help";
 type ConnectMode = "usb" | "wireless" | "companion";
 const LEGACY_VIEWS = new Set<AssistantViewKey>(["home", "connect", "settings", "help"]);
 
@@ -1157,7 +1167,8 @@ function tabForAssistantView(view: AssistantViewKey): TabKey {
   if (view === "connect") return "wireless";
   if (view === "settings") return "settings";
   if (view === "help") return "help";
-  return "tools";
+  // 非 legacy 视图下整个旧 tab 面板区不挂载，tab 值不会被消费；回落到 home 即可。
+  return "home";
 }
 
 const assistantViewIcons: Record<AssistantViewKey, ReactElement> = {
@@ -1243,6 +1254,19 @@ function App() {
   const [cmdkIndex, setCmdkIndex] = useState(0);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+  // X10-218：命令面板关闭后把焦点还给打开前持有焦点的元素。
+  const cmdkLastActiveRef = useRef<HTMLElement | null>(null);
+  // X10-218：统一确认对话框，替代三处 window.confirm（卸载应用 / 删手机文件 / 文件管理删除）。
+  // 原生 confirm 脱离主题、阻断渲染且无法管理焦点；对话框与 ⌘K 面板同一套遮罩语言。
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    cancelLabel: string;
+    danger: boolean;
+  } | null>(null);
+  const confirmResolveRef = useRef<((ok: boolean) => void) | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   // X10-144：设置中心二级分组（默认外观，与原设置页首屏一致）。
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroupKey>("appearance");
   // X10-160：界面语言（中文 / English），仅影响本机界面， localStorage 持久化。
@@ -1280,6 +1304,8 @@ function App() {
     }
     // 必须在 setView 前保存旧页；渲染后容器 scrollTop 可能已被浏览器钳制或重置。
     if (scroll) viewScrollPositions.current.set(view, scroll.scrollTop);
+    // 离开按键映射页时取消全局捕获，否则监听仍挂在 window 上会吞掉其他页面的按键。
+    setCapturingKey(false);
     setView(next);
     setViewFilter("");
     setTab(tabForAssistantView(next));
@@ -1304,6 +1330,9 @@ function App() {
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "k") {
         event.preventDefault();
+        // X10-218：记录打开前焦点，关闭时还原；若当前焦点在面板输入框内（⌘K 关闭），
+        // 还原 effect 会用 isConnected 守卫跳过已卸载的输入框。
+        cmdkLastActiveRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         setCmdkOpen((open) => !open);
         setCmdkQuery("");
         setCmdkIndex(0);
@@ -1316,6 +1345,29 @@ function App() {
     window.addEventListener("keydown", onShellHotkey);
     return () => window.removeEventListener("keydown", onShellHotkey);
   }, []);
+
+  // X10-218：命令面板关闭后把焦点还给触发元素；元素已卸载则不强行聚焦（回落 body）。
+  useEffect(() => {
+    if (cmdkOpen) return;
+    const previous = cmdkLastActiveRef.current;
+    if (previous && previous.isConnected) previous.focus();
+    cmdkLastActiveRef.current = null;
+  }, [cmdkOpen]);
+
+  // X10-218：确认对话框打开即把焦点放到「取消」（破坏性动作默认不确认），Esc 等同取消。
+  useEffect(() => {
+    if (!confirmDialog) return;
+    confirmCancelRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      confirmResolveRef.current?.(false);
+      confirmResolveRef.current = null;
+      setConfirmDialog(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmDialog]);
 
   const chooseUiTheme = (next: UiThemeKey) => {
     setUiTheme(next);
@@ -1374,10 +1426,7 @@ function App() {
   // X10-75（impeccable 评审）：失败必须是**行内**状态，不能只是面板底部一行红字 ——
   // 8 行列表里那行字扫不出来，而且失败后没有恢复动作会让人卡死。
   const [fetchErrors, setFetchErrors] = useState<Record<string, string>>({});
-  // 安装 APK：选中的安装包路径只存在内存里（不写 localStorage，不入日志）。
-  const [apkPath, setApkPath] = useState<string | null>(null);
-  const [apkBusy, setApkBusy] = useState(false);
-  const [apkReceipt, setApkReceipt] = useState<ApkInstallReceipt | null>(null);
+  // 安装 APK：批量安装的反馈信息只存在内存里（不写 localStorage，不入日志）。
   const [apkMessage, setApkMessage] = useState<string | null>(null);
   const [apkError, setApkError] = useState<string | null>(null);
   // X10-129 批量安装：多选 APK 逐个安装；每个结论都来自 adb 的真实回执。
@@ -1399,6 +1448,26 @@ function App() {
   const [galleryPreviewLoading, setGalleryPreviewLoading] = useState<Record<string, boolean>>({});
   const [galleryPreviewFailed, setGalleryPreviewFailed] = useState<Record<string, boolean>>({});
   const [galleryLightbox, setGalleryLightbox] = useState<{ src: string; name: string } | null>(null);
+  // X10-218：灯箱 Esc 关闭 + 焦点移入/还原（打开前是哪张相册卡片，关闭后焦点回哪张）。
+  const lightboxLastActiveRef = useRef<HTMLElement | null>(null);
+  const lightboxCloseRef = useRef<HTMLButtonElement | null>(null);
+  // X10-218：灯箱 Esc 关闭；打开时焦点移入「关闭」按钮，关闭后还原到触发的相册卡片。
+  useEffect(() => {
+    if (!galleryLightbox) {
+      const previous = lightboxLastActiveRef.current;
+      if (previous && previous.isConnected) previous.focus();
+      lightboxLastActiveRef.current = null;
+      return;
+    }
+    lightboxCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setGalleryLightbox(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [galleryLightbox]);
   // X10-166 相册懒加载：首屏只渲染 120 条，避免 2000 条全量渲染卡顿；点「加载更多」再 +120。
   const [galleryLimit, setGalleryLimit] = useState(120);
   const GALLERY_PAGE = 120;
@@ -1470,6 +1539,8 @@ function App() {
   // 触发前提与应用运行一致——不做后台拉起，不绕过设备授权；到点时设备需
   // 已有显示会话（录制依赖显示会话），失败会如实写进运行日志。
   const [recordPlans, setRecordPlans] = useState<RecordPlan[]>(() => readRecordPlans());
+  // 「立即录制」请求在途标记：防止 start_recording 未返回前重复点击产生重复录制。
+  const [planStartingId, setPlanStartingId] = useState<string | null>(null);
   const [planRunLog, setPlanRunLog] = useState<{ at: number; planName: string; text: string; error: boolean }[]>([]);
   const [draftPlan, setDraftPlan] = useState({ name: "", time: "09:30", duration: "15", network: "wifi" as "wifi" | "any" });
   const planLastRunRef = useRef<Record<string, string>>({});
@@ -1480,10 +1551,14 @@ function App() {
   const [diagnosticsMessage, setDiagnosticsMessage] = useState<string | null>(null);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const [deviceFiles, setDeviceFiles] = useState<string[] | null>(null);
+  // 跨设备竞态守卫：换设备时作废旧设备的在途请求，晚到响应不得覆盖新设备视图（对齐相册世代范式）。
+  const filesGenerationRef = useRef(0);
   // X10-166 文件管理：浏览手机公共存储（完整读写）。目录按需加载，不随会话轮询。
   const [fmPath, setFmPath] = useState<string>(PHONE_FM_ROOT);
   const [fmEntries, setFmEntries] = useState<PhoneDirEntry[] | null>(null);
   const [fmBusy, setFmBusy] = useState(false);
+  const fmGenerationRef = useRef(0);
+  const fmRequestSerialRef = useRef<string | null>(null);
   const [fmMessage, setFmMessage] = useState<string | null>(null);
   const [fmError, setFmError] = useState<string | null>(null);
   const [fmSearch, setFmSearch] = useState("");
@@ -1562,7 +1637,19 @@ function App() {
           (item): item is PhoneNotification =>
             typeof item === "object" && item !== null && typeof (item as PhoneNotification).pkg === "string",
         );
-        if (restored.length > 0) setPhoneNotifications(restored.slice(0, 50));
+        if (restored.length > 0) {
+          const seen = new Set<string>();
+          setPhoneNotifications(
+            restored
+              .filter((n) => {
+                const id = notificationIdentity(n);
+                if (seen.has(id)) return false;
+                seen.add(id);
+                return true;
+              })
+              .slice(0, 50),
+          );
+        }
       }
     } catch {
       /* 坏数据直接忽略，按无历史处理 */
@@ -1811,17 +1898,31 @@ function App() {
     }
     const serial = sessionSerial;
     let disposed = false;
-    const timer = window.setInterval(async () => {
-      try {
-        const probe = await invoke<{ active: boolean }>("probe_pin_pad_state", { serial });
-        if (!disposed) setPinPadActive(probe.active);
-      } catch {
-        // 读不到（设备离线等）保持现状，不闪烁。
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // X10-219：窗口隐藏时跳过 adb 探测（用户看不见提示，探了也无意义），
+    // 重新可见立即补一次并恢复 8 秒节奏，与锁屏报告轮询同一模式。
+    async function probe() {
+      if (document.visibilityState === "visible") {
+        try {
+          const value = await invoke<{ active: boolean }>("probe_pin_pad_state", { serial });
+          if (!disposed) setPinPadActive(value.active);
+        } catch {
+          // 读不到（设备离线等）保持现状，不闪烁。
+        }
       }
-    }, 8000);
+      if (!disposed) timer = setTimeout(probe, 8000);
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState !== "visible") return;
+      if (timer) clearTimeout(timer);
+      void probe();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    void probe();
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [sessionActive, sessionSerial]);
   // 通用设置：开机自启（autostart 插件持久化）与 macOS 隐藏 Dock（后端持久化）。
@@ -2011,15 +2112,25 @@ function App() {
   // 桌面模式「虚拟屏启动的应用」候选（X10-53；X10-71 起带应用名并按设备缓存）：
   // 桌面模式相关设置出现在界面上时拉取一次。拉取失败不阻塞——用户仍可手动填包名。
   const [deviceApps, setDeviceApps] = useState<Record<string, DeviceApp[]>>({});
+  // 应用清单读取失败原因（按设备 serial 留痕）：失败不得伪装成「设备没有应用」的空态。
+  const [appsErrors, setAppsErrors] = useState<Record<string, string>>({});
   const deviceAppsInflight = useRef<Set<string>>(new Set());
   const [appsRefreshing, setAppsRefreshing] = useState(false);
   async function ensureDeviceApps(serial?: string | null, force = false) {
     if (!serial || (!force && deviceApps[serial]) || deviceAppsInflight.current.has(serial)) return;
     deviceAppsInflight.current.add(serial);
+    setAppsErrors((prev) => {
+      if (!(serial in prev)) return prev;
+      const next = { ...prev };
+      delete next[serial];
+      return next;
+    });
     try {
       const apps = await invoke<DeviceApp[]>("list_device_apps", { serial });
       setDeviceApps((prev) => ({ ...prev, [serial]: apps }));
-    } catch {
+    } catch (error) {
+      // 失败与「真的零应用」必须可区分：错误单独留痕，列表回退空数组保证下游 memo 不崩。
+      setAppsErrors((prev) => ({ ...prev, [serial]: errorMessage(error, "无法读取应用清单。") }));
       setDeviceApps((prev) => ({ ...prev, [serial]: [] }));
     } finally {
       deviceAppsInflight.current.delete(serial);
@@ -2055,9 +2166,41 @@ function App() {
     }
   }
 
+  // X10-218：主题化确认对话框（替代 window.confirm）。返回用户是否点了确认；
+  // 遮罩点击 / Esc / 取消都算 false。卸载、删除等不可逆动作统一走这里。
+  function askConfirm(options: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    danger?: boolean;
+  }): Promise<boolean> {
+    return new Promise((resolve) => {
+      confirmResolveRef.current = resolve;
+      setConfirmDialog({
+        title: options.title,
+        message: options.message,
+        confirmLabel: options.confirmLabel ?? "确定",
+        cancelLabel: options.cancelLabel ?? "取消",
+        danger: options.danger ?? false,
+      });
+    });
+  }
+  function closeConfirm(ok: boolean) {
+    confirmResolveRef.current?.(ok);
+    confirmResolveRef.current = null;
+    setConfirmDialog(null);
+  }
+
   async function uninstallDeviceApp(packageName: string, appName: string) {
     if (!readySerial || appActionBusy) return;
-    if (!window.confirm(`确定在手机上卸载「${appName || packageName}」（${packageName}）吗？卸载后无法恢复；系统预装应用无法卸载。`)) return;
+    const ok = await askConfirm({
+      title: "卸载应用",
+      message: `确定在手机上卸载「${appName || packageName}」（${packageName}）吗？卸载后无法恢复；系统预装应用无法卸载。`,
+      confirmLabel: "卸载",
+      danger: true,
+    });
+    if (!ok) return;
     setAppActionBusy(packageName);
     setAppActionNotice(null);
     try {
@@ -2117,15 +2260,19 @@ function App() {
   }
 
   async function loadPowerStorage(serial: string) {
+    const generation = ++powerGenerationRef.current;
     setPowerBusy(true);
     try {
-      setPowerStorage(await invoke<DevicePowerStorage>("device_battery_storage", { serial }));
+      const result = await invoke<DevicePowerStorage>("device_battery_storage", { serial });
+      if (generation !== powerGenerationRef.current) return;
+      setPowerStorage(result);
       setPowerSerial(serial);
     } catch (error) {
+      if (generation !== powerGenerationRef.current) return;
       setPowerStorage(null);
       setPowerSerial(serial);
     } finally {
-      setPowerBusy(false);
+      if (generation === powerGenerationRef.current) setPowerBusy(false);
     }
   }
 
@@ -2138,24 +2285,32 @@ function App() {
   const [deviceControlError, setDeviceControlError] = useState<string | null>(null);
   const [deviceControlBusy, setDeviceControlBusy] = useState(false);
   const brightnessTimer = useRef<number | null>(null);
+  // 快照/分析/电源三条读链路各自的世代守卫：换设备后旧请求的晚到响应（尤其失败响应）
+  // 不得清空新设备数据或冒名报错。
+  const infoGenerationRef = useRef(0);
+  const storageGenerationRef = useRef(0);
+  const powerGenerationRef = useRef(0);
 
   async function loadInfoSnapshot(serial: string) {
+    const generation = ++infoGenerationRef.current;
     setInfoBusy(true);
     setDeviceControlError(null);
     const t0 = performance.now();
     try {
       const snap = await invoke<DeviceInfoSnapshot>("device_info_snapshot", { serial });
+      if (generation !== infoGenerationRef.current) return;
       setInfoSnapshot(snap);
       setInfoSerial(serial);
       const ms = Math.round(performance.now() - t0);
       setInfoPerf((prev) => ({ ...prev, snapMs: ms }));
       console.info(`[perf] device_info_snapshot ${ms}ms`);
     } catch (error) {
+      if (generation !== infoGenerationRef.current) return;
       setInfoSnapshot(null);
       setInfoSerial(serial);
       setDeviceControlError(errorMessage(error, "无法读取设备信息。"));
     } finally {
-      setInfoBusy(false);
+      if (generation === infoGenerationRef.current) setInfoBusy(false);
     }
   }
 
@@ -2198,6 +2353,11 @@ function App() {
     brightnessTimer.current = window.setTimeout(() => void commitVolume(value), 300);
   }
 
+  // 卸载时清掉待提交的滑条定时器，避免组件销毁后仍发起 adb 写操作与 setState。
+  useEffect(() => () => {
+    if (brightnessTimer.current) window.clearTimeout(brightnessTimer.current);
+  }, []);
+
   // X10-183：存储分析（df + du 顶层目录）改为独立异步读取。`du -sh` 递归遍历公共存储
   // 全部文件是「首次进设备信息卡 5 秒」的主因，已从 device_info_snapshot 快照移出；
   // 进页先渲染快数据（电量/亮度/音量/性能/总容量），环形图由这里后台拉到后填充。
@@ -2208,22 +2368,25 @@ function App() {
   const [storageToolsOpen, setStorageToolsOpen] = useState(true);
 
   async function loadStorageAnalysis(serial: string) {
+    const generation = ++storageGenerationRef.current;
     setStorageBusy(true);
     setDeviceControlError(null);
     const t0 = performance.now();
     try {
       const analysis = await invoke<StorageAnalysis>("storage_analysis", { serial });
+      if (generation !== storageGenerationRef.current) return;
       setStorageAnalysis(analysis);
       setStorageSerial(serial);
       const ms = Math.round(performance.now() - t0);
       setInfoPerf((prev) => ({ ...prev, storageMs: ms }));
       console.info(`[perf] storage_analysis ${ms}ms`);
     } catch (error) {
+      if (generation !== storageGenerationRef.current) return;
       setStorageAnalysis(null);
       setStorageSerial(serial);
       setDeviceControlError(errorMessage(error, "无法读取存储分析。"));
     } finally {
-      setStorageBusy(false);
+      if (generation === storageGenerationRef.current) setStorageBusy(false);
     }
   }
 
@@ -2907,6 +3070,9 @@ function App() {
       pushPlanLog(plan.name, "未执行：录制是专业版功能，激活后计划才会开始。", true);
       return;
     }
+    // start_recording 在途时直接忽略重复点击，避免产生重复录制。
+    if (planStartingId) return;
+    setPlanStartingId(plan.id);
     const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
     try {
       const started = await invoke<Recording>("start_recording", { fileName: `mirrordock-record-${stamp}.mp4` });
@@ -2915,6 +3081,8 @@ function App() {
       pushPlanLog(plan.name, `已按计划开始录制，${plan.durationMin} 分钟后自动结束。`, false);
     } catch (error) {
       pushPlanLog(plan.name, errorMessage(error, "计划录制未能开始（到点时设备需要有运行中的镜像会话）。"), true);
+    } finally {
+      setPlanStartingId(null);
     }
   }
 
@@ -3004,6 +3172,7 @@ function App() {
       void loadPairedDevices();
       setPairingStatus({ phase: "listening", resident: false, events: [], offer });
       try {
+        const { default: QRCode } = await import("qrcode");
         setPairingQr(await QRCode.toDataURL(pairingPayload(offer), { width: 220, margin: 1 }));
       } catch {
         // 渲染环境不支持 canvas 时退化为只显示配对码，可手动输入。
@@ -3138,58 +3307,21 @@ function App() {
   }
 
   async function refreshDeviceFiles(serial: string) {
+    const generation = ++filesGenerationRef.current;
     setTransferBusy(true);
     setTransferError(null);
     try {
-      setDeviceFiles(await invoke<string[]>("list_device_files", { serial }));
+      const files = await invoke<string[]>("list_device_files", { serial });
+      if (generation !== filesGenerationRef.current) return;
+      setDeviceFiles(files);
     } catch (error) {
+      if (generation !== filesGenerationRef.current) return;
       setTransferError(errorMessage(error, "无法读取手机上的文件列表。"));
       // 读取失败时不要留下"上次的结果"冒充当前状态——那会让用户以为
       // 手机上的文件还在。置空让它回到"尚未读取"的诚实状态。
       setDeviceFiles(null);
     } finally {
-      setTransferBusy(false);
-    }
-  }
-
-  // 选择要安装的 APK：只挑 .apk，路径留在内存里，不写任何持久化记录。
-  async function pickApk() {
-    setApkMessage(null);
-    setApkError(null);
-    let picked: string | string[] | null;
-    try {
-      picked = await openFilePicker({
-        multiple: false,
-        title: "选择要安装到手机的 APK",
-        filters: [{ name: "Android 安装包", extensions: ["apk"] }],
-      });
-    } catch (error) {
-      setApkError(errorMessage(error, "无法打开文件选择器。"));
-      return;
-    }
-    // 用户取消选择不算错误，界面回到原样即可。
-    if (typeof picked !== "string" || picked.length === 0) return;
-    setApkPath(picked);
-    setApkReceipt(null);
-  }
-
-  // 一键安装：后端用 adb 直接安装，失败原因由后端解析成可照做的文案。
-  async function installApk(serial: string) {
-    if (!apkPath) return;
-    setApkBusy(true);
-    setApkMessage(null);
-    setApkError(null);
-    setApkReceipt(null);
-    try {
-      const receipt = await invoke<ApkInstallReceipt>("install_apk_to_device", { serial, apkPath });
-      setApkReceipt(receipt);
-      setApkMessage(`${receipt.summary}手机上可能出现「安装未知应用」等确认，需要你本人同意。`);
-      pushRecentTask(`${apkPath.split(/[\\/]/).pop() ?? apkPath} 已安装`, "done");
-    } catch (error) {
-      setApkError(errorMessage(error, "安装没有完成。"));
-      pushRecentTask(`安装失败：${apkPath.split(/[\\/]/).pop() ?? apkPath}`, "failed");
-    } finally {
-      setApkBusy(false);
+      if (generation === filesGenerationRef.current) setTransferBusy(false);
     }
   }
 
@@ -3211,16 +3343,44 @@ function App() {
     // 用户取消选择不算错误，界面回到原样即可。
     const paths = Array.isArray(picked) ? picked.filter((path) => path.length > 0) : [];
     if (paths.length === 0) return;
-    setBatchApks(paths.map((path) => ({
-      name: path.split(/[\\/]/).pop() ?? path,
-      path,
-      status: "pending" as const,
-    })));
+    const added = mergeBatchApks(paths);
+    if (added === 0) {
+      setApkMessage("所选 APK 都已在安装队列中，未重复添加。");
+    } else {
+      setApkMessage(
+        `已加入 ${added} 个 APK 到安装队列${added < paths.length ? `，${paths.length - added} 个重复已跳过` : ""}。`,
+      );
+    }
+  }
+
+  // 文件选择器与拖放共用的入队逻辑：按路径去重追加，绝不整队覆盖已挑选内容。
+  // 计数用当前渲染闭包，落库仍走函数式更新再对最新 prev 去重一次。
+  function mergeBatchApks(paths: string[]): number {
+    const known = new Set(batchApks.map((item) => item.path));
+    const fresh = paths.filter((path) => !known.has(path));
+    if (fresh.length === 0) return 0;
+    setBatchApks((prev) => {
+      const prevKnown = new Set(prev.map((item) => item.path));
+      return [
+        ...prev,
+        ...fresh
+          .filter((path) => !prevKnown.has(path))
+          .map((path) => ({ name: path.split(/[\\/]/).pop() ?? path, path, status: "pending" as const })),
+      ];
+    });
+    return fresh.length;
   }
 
   // 批量安装执行：逐个调用后端，单个失败不阻断后续；「停止」在每步之间生效。
-  async function installBatch(serial: string) {
-    if (batchApks.length === 0) return;
+  // mode="failed" 时只重跑状态为 failed 的条目（失败项重试）。
+  async function installBatch(serial: string, mode: "all" | "failed" = "all") {
+    const targets = mode === "failed" ? batchApks.filter((item) => item.status === "failed") : batchApks;
+    if (targets.length === 0) return;
+    if (mode === "failed") {
+      const targetPaths = new Set(targets.map((item) => item.path));
+      setBatchApks((prev) => prev.map((entry) =>
+        targetPaths.has(entry.path) ? { ...entry, status: "pending", message: undefined } : entry));
+    }
     setBatchBusy(true);
     batchCancelRef.current = false;
     setApkError(null);
@@ -3228,9 +3388,9 @@ function App() {
     let done = 0;
     let failed = 0;
     try {
-      for (let index = 0; index < batchApks.length; index += 1) {
+      for (const item of targets) {
         if (batchCancelRef.current) break;
-        const item = batchApks[index];
+        const index = batchApks.indexOf(item);
         setBatchApks((prev) => prev.map((entry, i) => (i === index ? { ...entry, status: "installing", message: undefined } : entry)));
         try {
           const receipt = await invoke<ApkInstallReceipt>("install_apk_to_device", { serial, apkPath: item.path });
@@ -3241,12 +3401,23 @@ function App() {
           failed += 1;
         }
       }
-      const skipped = batchApks.length - done - failed;
-      setApkMessage(
-        `批量安装结束：${done} 个成功${failed > 0 ? `，${failed} 个失败` : ""}${skipped > 0 ? `，${skipped} 个未执行` : ""}。` +
-          "安装过程手机上可能逐个出现确认，需要你本人同意。",
+      const skipped = targets.length - done - failed;
+      if (mode === "failed") {
+        setApkMessage(
+          `失败项重试结束：${done} 个成功${failed > 0 ? `，${failed} 个仍失败` : ""}${skipped > 0 ? `，${skipped} 个未执行` : ""}。`,
+        );
+      } else {
+        setApkMessage(
+          `批量安装结束：${done} 个成功${failed > 0 ? `，${failed} 个失败` : ""}${skipped > 0 ? `，${skipped} 个未执行` : ""}。` +
+            "安装过程手机上可能逐个出现确认，需要你本人同意。",
+        );
+      }
+      pushRecentTask(
+        mode === "failed"
+          ? `失败项重试：${done} 个成功${failed > 0 ? ` · ${failed} 个仍失败` : ""}`
+          : `批量安装：${done} 个成功${failed > 0 ? ` · ${failed} 个失败` : ""}`,
+        failed > 0 ? "failed" : "done",
       );
-      pushRecentTask(`批量安装：${done} 个成功${failed > 0 ? ` · ${failed} 个失败` : ""}`, failed > 0 ? "failed" : "done");
     } finally {
       setBatchBusy(false);
     }
@@ -3255,17 +3426,13 @@ function App() {
   // X10-137 拖入多个 APK → 全部加入批量安装队列并切到安装页；不再像以前那样
   // 只装第一个、其余静默丢弃。队列按路径去重追加，不覆盖已挑选的内容。
   function enqueueDroppedApks(apks: string[]) {
-    setBatchApks((prev) => {
-      const known = new Set(prev.map((item) => item.path));
-      const additions = apks
-        .filter((path) => !known.has(path))
-        .map((path) => ({ name: path.split(/[\\/]/).pop() ?? path, path, status: "pending" as const }));
-      return [...prev, ...additions];
-    });
+    const added = mergeBatchApks(apks);
     openView("install");
     setDropInstallNotice({
       kind: "info",
-      text: `已把 ${apks.length} 个 APK 加入批量安装队列；到「批量安装」页选择手机后点「开始批量安装」。`,
+      text: added === 0
+        ? "拖入的 APK 都已在安装队列中，未重复添加。"
+        : `已把 ${added} 个 APK 加入批量安装队列${added < apks.length ? `，${apks.length - added} 个重复已跳过` : ""}；到「批量安装」页选择手机后点「开始批量安装」。`,
     });
   }
 
@@ -3484,6 +3651,8 @@ function App() {
   // X10-162：图片在应用内灯箱查看；视频先取回到本机再用系统播放器打开。
   async function openGalleryMedia(item: GalleryMedia) {
     if (!transferDeviceSerial) return;
+    // X10-218：在任何 await 之前记录触发卡片，灯箱关闭后焦点还原到它。
+    lightboxLastActiveRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (item.kind === "image") {
       let local = galleryPreviewPaths[item.path];
       if (!local) {
@@ -3825,12 +3994,19 @@ function App() {
 
   function startOverlayTracking(label: string, serial: string) {
     stopOverlayTracking();
+    // X10-219：窗口静止时每 300ms 的 update_bounds + emit 都是无效写 IPC。
+    // 记住上次已同步的几何签名，只在拖动/缩放/全屏真正改了几何时才写，
+    // 稳态下每轮只剩一个只读 get（写 IPC 从 2 个降到 0）。
+    let lastBoundsSignature = "";
     // 轮询 scrcpy 窗口几何：拖动/缩放/全屏时 overlay 实时跟随 + 内容同步。
     overlayPollRef.current = window.setInterval(() => {
       void (async () => {
         try {
           const win = await invoke<MirrorWindowView | null>("get_mirror_window_geometry", { serial });
           if (!win) return;
+          const signature = `${win.bounds.x},${win.bounds.y},${win.bounds.width},${win.bounds.height}`;
+          if (signature === lastBoundsSignature) return;
+          lastBoundsSignature = signature;
           await invoke("update_mirror_overlay_bounds", { label, bounds: win.bounds });
           // overlay 页用自身局部坐标（原点在窗口左上），只发尺寸用于坐标映射。
           await emitTo(
@@ -4143,12 +4319,15 @@ function App() {
   }
 
   // 删除前确认（X10-75）：「删除」在已取回态下有两种可能含义（删手机原件？删电脑副本？），
-  // 用户点之前无从判断。确认必须点名文件并说清只删哪一份 —— 用项目既有的
-  // window.confirm 风格，不引入新的弹窗依赖。
-  function confirmDeleteDeviceFile(fileName: string) {
-    const ok = window.confirm(
-      `删除「${fileName}」？\n\n会删掉手机上的这个文件。电脑里已取回的副本不受影响。`,
-    );
+  // 用户点之前无从判断。确认必须点名文件并说清只删哪一份。X10-218 起改用主题化
+  // askConfirm 对话框（替代 window.confirm），文案契约保持不变。
+  async function confirmDeleteDeviceFile(fileName: string) {
+    const ok = await askConfirm({
+      title: "删除手机文件",
+      message: `删除「${fileName}」？\n\n会删掉手机上的这个文件。电脑里已取回的副本不受影响。`,
+      confirmLabel: "删除",
+      danger: true,
+    });
     if (ok) void deleteDeviceFile(transferDeviceSerial ?? "", fileName);
   }
 
@@ -4208,17 +4387,22 @@ function App() {
   }
 
   async function loadFmDir(serial: string, path: string) {
+    const generation = ++fmGenerationRef.current;
+    fmRequestSerialRef.current = serial;
     setFmBusy(true);
     setFmError(null);
     try {
-      setFmEntries(await invoke<PhoneDirEntry[]>("list_phone_dir", { serial, path }));
+      const entries = await invoke<PhoneDirEntry[]>("list_phone_dir", { serial, path });
+      if (generation !== fmGenerationRef.current) return;
+      setFmEntries(entries);
       setFmPath(path);
     } catch (error) {
+      if (generation !== fmGenerationRef.current) return;
       setFmError(errorMessage(error, "无法读取这个目录。"));
       // 读取失败不要留下「上一个目录的内容」冒充当前目录 —— 置空回到诚实状态。
       setFmEntries(null);
     } finally {
-      setFmBusy(false);
+      if (generation === fmGenerationRef.current) setFmBusy(false);
     }
   }
 
@@ -4320,14 +4504,18 @@ function App() {
   }
 
   // 删除文件 / 文件夹。目录必须显式确认（recursive=true 后端才执行 `rm -rf` 语义）。
-  function fmDelete(serial: string, entry: PhoneDirEntry) {
+  // X10-218：window.confirm 换成主题化 askConfirm，文案与危险动作语义保持不变。
+  async function fmDelete(serial: string, entry: PhoneDirEntry) {
     const target = fmJoin(fmPath, entry.name);
     const isDir = entry.kind === "dir";
-    const ok = window.confirm(
-      isDir
+    const ok = await askConfirm({
+      title: isDir ? "删除文件夹" : "删除文件",
+      message: isDir
         ? `删除文件夹「${entry.name}」？\n\n会连同里面的所有内容一起从手机删除，无法恢复。`
         : `删除文件「${entry.name}」？\n\n会从手机删除这个文件，无法恢复。`,
-    );
+      confirmLabel: "删除",
+      danger: true,
+    });
     if (!ok) return;
     void (async () => {
       setFmMessage(null);
@@ -4362,6 +4550,7 @@ function App() {
       const offer = await invoke<QrPairingOffer>("begin_qr_pairing");
       setQrOffer(offer);
       try {
+        const { default: QRCode } = await import("qrcode");
         setQrImage(await QRCode.toDataURL(offer.payload, { width: 220, margin: 1 }));
       } catch { /* 渲染环境不支持 canvas 时退化为文字提示。 */ }
     } catch (error) {
@@ -4486,29 +4675,32 @@ function App() {
   // 取回/发送走 adb 通道，与 scrcpy 会话无关，所以不该被会话状态门禁挡住。
   const transferDeviceSerial = readyDevice?.serial ?? sessionSerial;
   // X10-75：按用途分组展示。分组是纯函数结果，列表为空时自然为空数组。
-  const transferGroups = groupTransferFiles(deviceFiles ?? []);
-  // 已取回数量（用于列表底部的计数说明）。
-  const fetchedCount = Object.keys(fetchedFiles).length;
+  const transferGroups = useMemo(() => groupTransferFiles(deviceFiles ?? []), [deviceFiles]);
 
-  // 设备换了就丢弃旧列表：否则会出现"这是上一台手机的文件"这种误导。
+  // 目标设备换了就丢弃旧列表：否则会出现"这是上一台手机的文件"这种误导。
+  // 同时世代号 +1 作废旧设备的在途 list_device_files，晚到响应不得回填旧数据。
   useEffect(() => {
+    filesGenerationRef.current += 1;
     setDeviceFiles(null);
     setTransferMessage(null);
     setTransferError(null);
     // 取回记录也属于"那台设备的状态"，换设备后一并清掉。
     setFetchedFiles({});
-  }, [readyDevice?.serial]);
+    // 旧请求的 finally 因世代不符不会再复位 busy；这里显式复位，否则新设备的
+    // 自动加载会被 transferBusy 守卫挡住，出现「转圈不停、列表永不加载」。
+    setTransferBusy(false);
+  }, [transferDeviceSerial]);
 
-  // 打开「工具」页时自动加载手机文件列表（首次也加载）。
+  // 进入文件传输视图时自动加载手机文件列表（首次也加载）。
   // 旧实现只在用户点按钮后才有列表，导致"手机发了文件但客户端一直看不到"——
   // 用户不点按钮就永远看不到。现在让"进入页面"本身就完成读取。
   useEffect(() => {
-    if (view !== "files" && tab !== "tools") return;
+    if (view !== "files") return;
     if (deviceFiles !== null || transferBusy) return;
     if (!transferDeviceSerial) return;
     void refreshDeviceFiles(transferDeviceSerial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, tab, transferDeviceSerial]);
+  }, [view, transferDeviceSerial]);
 
   // X10-72（修 X10-71 的可见性缺陷）：桌面模式设置的归属设备现在**始终**是一个
   // 真实设备 —— 显式选择 > 会话设备 > 当前就绪设备 > 唯一已配对设备。旧逻辑在
@@ -4822,6 +5014,17 @@ function App() {
     setGalleryPreviewLoading({});
     setGalleryPreviewFailed({});
   }, [transferDeviceSerial]);
+  // 换设备立即作废在途目录请求并清空旧设备内容：否则 A 设备的晚到响应会带着 A 的
+  // 目录覆盖 B 设备视图，且 fmEntries 非空会让下面的自动加载 effect 跳过 B 的根目录读取。
+  useEffect(() => {
+    fmGenerationRef.current += 1;
+    fmRequestSerialRef.current = null;
+    setFmEntries(null);
+    setFmPath(PHONE_FM_ROOT);
+    setFmError(null);
+    setFmMessage(null);
+    setFmBusy(false);
+  }, [transferDeviceSerial]);
   // X10-166 文件管理：进入视图 / 换设备时自动读取根目录（不要求先点「刷新」）。
   useEffect(() => {
     if (view !== "fileman") return;
@@ -4866,7 +5069,10 @@ function App() {
     void listen<PhoneNotification>("companion-notification", (event) => {
       const item = event.payload;
       if (!disposed && item && typeof item.pkg === "string") {
-        setPhoneNotifications((prev) => [item, ...prev].slice(0, 50));
+        setPhoneNotifications((prev) => {
+          const incomingId = notificationIdentity(item);
+          return [item, ...prev.filter((n) => notificationIdentity(n) !== incomingId)].slice(0, 50);
+        });
       }
     })
       .then((dispose) => {
@@ -5004,6 +5210,14 @@ function App() {
   // X10-181：进入「设备信息」视图只发**一条** device_info_snapshot（一次 adb 子进程）
   // 读齐电源/存储、亮度/音量、性能；「首页」仍只读电池/存储（Hero 卡）。
   // X10-183：存储分析（du）改为独立异步拉取，不阻塞快照渲染。
+  // 换设备先作废三条读链路的在途请求：旧设备的晚到响应（尤其失败响应）不得清空新设备
+  // 的快照或冒名报错。必须声明在下面的触发 effect 之前——同一次提交先作废旧世代，
+  // 再由触发 effect 发起属于新设备的新世代请求。
+  useEffect(() => {
+    infoGenerationRef.current += 1;
+    storageGenerationRef.current += 1;
+    powerGenerationRef.current += 1;
+  }, [readySerial]);
   useEffect(() => {
     if (!readySerial) return;
     if (view === "info") {
@@ -5340,7 +5554,7 @@ function App() {
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter") void runPhoneSearch(searchQuery);
+                        if (event.key === "Enter" && !event.nativeEvent.isComposing) void runPhoneSearch(searchQuery);
                       }}
                       placeholder="搜索手机公共存储文件名…"
                       disabled={!readySerial || searchBusy}
@@ -5667,8 +5881,8 @@ function App() {
                     </div>
                   ) : (
                     <section className="card present-deck-card">
-                      {deckNotice && <p className="notice ok">{deckNotice}</p>}
-                      {deckError && <p className="notice bad">{deckError}</p>}
+                      {deckNotice && <p className="notice ok" role="status">{deckNotice}</p>}
+                      {deckError && <p className="notice bad" role="alert">{deckError}</p>}
                       <div className="table-wrap" role="region" aria-label="演示材料" tabIndex={0}>
                         <table className="table">
                           <thead>
@@ -5735,8 +5949,8 @@ function App() {
                 </div>
                 <div className="card-body">
                   <p className="hint">激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空（「注入」开关默认关闭，开启后笔画以触摸轨迹同步到手机）；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。窗口移动权限：macOS 需「辅助功能」（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock）；Windows 无需额外权限；Linux 需安装 xdotool（Wayland 下仅对 XWayland 窗口有效）。</p>
-                  {overlayNotice && <p className="notice ok">{overlayNotice}</p>}
-                  {overlayError && <p className="notice bad">{overlayError}</p>}
+                  {overlayNotice && <p className="notice ok" role="status">{overlayNotice}</p>}
+                  {overlayError && <p className="notice bad" role="alert">{overlayError}</p>}
                   {arrangeMessage && !overlayError && <p className="hint">最近一次排列：{arrangeMessage}</p>}
                   {overlayActive && (
                     <div className="chip-row" role="group" aria-label="叠加层操作">
@@ -5883,7 +6097,7 @@ function App() {
                         {profile.bindings.length > 0 ? profile.bindings.map((binding) => (
                           <div className="step-row" key={binding.physicalKey}>
                             <span>{binding.label}</span>
-                            <span className="mono"><kbd className="kbd">{binding.label}</kbd></span>
+                            <span className="mono"><kbd className="kbd">{physicalKeyLabel(binding.physicalKey)}</kbd></span>
                             <span className="mono">{describeAction(binding.action)}</span>
                             <span className="detail-ops">
                               <button type="button" className="btn-ghost" disabled={!readyDevice} onClick={() => void testBinding(binding)}>测试</button>
@@ -6023,7 +6237,15 @@ function App() {
                           <td><span className={`badge ${plan.enabled ? "ok" : "neutral"}`}>{plan.enabled ? "已启用" : "已暂停"}</span></td>
                           <td>
                             <div className="ops">
-                              <button type="button" className="btn btn-sm" onClick={() => void runPlanRecording(plan)}>立即检查</button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={planStartingId !== null || recording?.active === true}
+                                title={recording?.active ? "已有录制进行中" : undefined}
+                                onClick={() => void runPlanRecording(plan)}
+                              >
+                                {planStartingId === plan.id ? "启动中…" : "立即录制"}
+                              </button>
                               <button type="button" className="btn btn-sm btn-ghost" aria-pressed={plan.enabled} onClick={() => toggleRecordPlan(plan.id)}>{plan.enabled ? "暂停" : "启用"}</button>
                               <button type="button" className="btn btn-sm btn-ghost danger" aria-label={`删除计划：${plan.name}`} onClick={() => removeRecordPlan(plan.id)}>删除</button>
                             </div>
@@ -6303,7 +6525,8 @@ function App() {
                             <td>
                               <div className="ops">
                                 {fetchingName === name ? <span className="hint">正在取回…</span> : fetchedFiles[name] ? (
-                                  <button type="button" className="btn btn-sm" disabled>已取回</button>
+                                  // 状态列已有「已取回」徽标，这里不再渲染一个永远禁用的假按钮。
+                                  <span className="hint" aria-hidden="true">已取回</span>
                                 ) : fetchErrors[name] ? (
                                   <button type="button" className="btn btn-sm" aria-label="重试" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>重试</button>
                                 ) : (
@@ -6957,6 +7180,15 @@ function App() {
                   >
                     停止队列
                   </button>
+                  {/* 失败项重试：只重跑 status=failed 的条目，成功项不动。 */}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={!readyDevice || batchBusy || !batchApks.some((item) => item.status === "failed")}
+                    onClick={() => readyDevice && void installBatch(readyDevice.serial, "failed")}
+                  >
+                    重试失败项
+                  </button>
                   {/* 功能扩展：原型无「清空队列」，保留真实能力收进底部行并台账标注。 */}
                   <button
                     type="button"
@@ -6980,6 +7212,10 @@ function App() {
       }
       case "apps": {
         const filteredApps = filteredDeviceApps;
+        // 首次读取在途：该 serial 还没有缓存键；失败原因按 serial 单独留痕。
+        const appsLoadError = appsTargetSerial ? appsErrors[appsTargetSerial] : undefined;
+        const appsLoading = Boolean(appsTargetSerial)
+          && !Object.prototype.hasOwnProperty.call(deviceApps, appsTargetSerial);
         return [
           {
             kind: "custom",
@@ -7004,7 +7240,19 @@ function App() {
                     <option value="package">按包名</option>
                   </select>
                 </div>
-                {filteredApps.length > 0 ? (
+                {appsLoadError && filteredApps.length === 0 ? (
+                  <div className="empty" role="alert">
+                    <p><b>应用清单读取失败</b></p>
+                    <p className="hint">{appsLoadError}</p>
+                    <div className="action-row">
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshDeviceApps()}>重新读取</button>
+                    </div>
+                  </div>
+                ) : appsLoading ? (
+                  <div className="empty hint"><p>正在读取应用清单…</p></div>
+                ) : filteredApps.length > 0 ? (
+                  <>
+                  {appsLoadError && <p className="capability-pending" role="alert">应用清单刷新失败：{appsLoadError}，当前显示上次读取的结果。</p>}
                   <div className="table-wrap" role="region" aria-label="已安装应用" tabIndex={0}>
                     <table className="table apps-table">
                       <thead>
@@ -7055,6 +7303,7 @@ function App() {
                       </tbody>
                     </table>
                   </div>
+                  </>
                 ) : (
                   <div className="empty hint"><p>{viewFilter.trim() ? `没有匹配「${viewFilter}」的应用` : "尚未读取应用清单；连接设备后点「刷新清单」。"}</p></div>
                 )}
@@ -7125,7 +7374,7 @@ function App() {
                     {visibleNotifications.map((item) => {
                       const code = verificationCode(`${item.title} ${item.text}`);
                       return (
-                        <article className="notify-item" key={item.key ?? `${item.pkg}-${item.posted}`}>
+                        <article className="notify-item" key={notificationIdentity(item)}>
                           <span className="notify-app" aria-hidden="true">{(item.app || item.pkg || "?").slice(0, 1)}</span>
                           <div className="notify-content">
                             <div className="row">
@@ -7146,6 +7395,7 @@ function App() {
                                     <input
                                       value={notifReplyDrafts[item.key] ?? ""}
                                       placeholder={`回复 ${item.app || item.pkg}…`}
+                                      aria-label={`回复 ${item.app || item.pkg}`}
                                       maxLength={500}
                                       disabled={notifReplyBusy === item.key}
                                       onChange={e => setNotifReplyDrafts(prev => ({ ...prev, [item.key as string]: e.target.value }))}
@@ -7369,7 +7619,7 @@ function App() {
           type="button"
           className="cmdk-trigger"
           aria-label="打开命令面板"
-          onClick={() => { setCmdkOpen(true); setCmdkQuery(""); setCmdkIndex(0); }}
+          onClick={(event) => { cmdkLastActiveRef.current = event.currentTarget; setCmdkOpen(true); setCmdkQuery(""); setCmdkIndex(0); }}
         >
           <span aria-hidden="true">⌕</span>
           搜索功能或执行命令
@@ -7793,7 +8043,7 @@ function App() {
                                 aria-label="设备备注名"
                                 onChange={(e) => setNicknameDraft(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
+                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                                     const key = device.physical_serial ?? device.serial;
                                     setDeviceNicknames(writeDeviceNickname(key, nicknameDraft));
                                     setNicknameEditing(null);
@@ -7976,252 +8226,6 @@ function App() {
             )}
           </section>
 
-          {/* -- 工具 -------------------------------------------------------- */}
-          <section className={`tab-panel ${tab === "tools" ? "" : "panel-hidden"}`} aria-label="工具">
-            <div className="page-head">
-              <h1>工具</h1>
-              <p className="intro">截图、录像与文件传输都直接走数据线，内容只保存在这台电脑上。</p>
-            </div>
-            {readyDevice ? (
-              <div className="panel-grid">
-                <div className="capability-panel screenshot-panel" aria-live="polite">
-                  <strong>截图</strong>
-                  <p className="capability-pending">保存到本机「图片 / MirrorDock」。受保护页面（支付、密码）会截成黑屏，是系统限制，不是故障。</p>
-                  <button className="btn btn-primary" type="button" disabled={screenshotBusy} onClick={() => void captureScreen(readyDevice.serial)}>
-                    {screenshotBusy ? "正在处理…" : "截取当前画面"}
-                  </button>
-                  {screenshot && (
-                    <div className="screenshot-result">
-                      <p className="capability-summary">{screenshot.file_name} · {formatBytes(screenshot.bytes)}</p>
-                      <p className="screenshot-path">{screenshot.path}</p>
-                      <span>
-                        <button className="text-button" type="button" onClick={() => void revealCapture()}>在文件夹中显示</button>
-                        <button className="text-button danger" type="button" disabled={screenshotBusy} onClick={() => void undoCapture()}>删除这张截图</button>
-                      </span>
-                    </div>
-                  )}
-                  {screenshotError && <p className="capability-pending" role="alert">{screenshotError}</p>}
-                </div>
-                <div className="capability-panel recording-panel" aria-live="polite">
-                  <strong>录像</strong>
-                  {/* X10-92：手动启停，不重启镜像窗口。 */}
-                  <p>
-                    <button
-                      className="btn btn-primary"
-                      type="button"
-                      disabled={recordingBusy || !proEdition}
-                      onClick={() => void toggleRecording()}
-                    >
-                      {recording?.active ? "结束录制" : "开始录制"}
-                    </button>
-                  </p>
-                  {recording ? (
-                    <div className="screenshot-result">
-                      <p className="capability-summary">
-                        {recording.active ? "正在录制：" : "已结束录制："}{recording.file_name}
-                      </p>
-                      <p className="screenshot-path">{recording.path}</p>
-                      <span>
-                        <button className="text-button" type="button" onClick={() => void revealRecording()}>在文件夹中显示</button>
-                        <button className="text-button danger" type="button" disabled={recordingBusy || recording.active} onClick={() => void removeRecording()}>删除这段录像</button>
-                      </span>
-                      {recording.active && <p className="screenshot-path">录像正在写入，点「结束录制」后定型；录制中无法删除。镜像窗口不会因录制而中断。</p>}
-                    </div>
-                  ) : (
-                    <p className="capability-pending">镜像开启后随时点「开始录制」；何时录、录多久由你决定，画面不会中断。文件保存在「视频 / MirrorDock」，结束录制即定型可播放。</p>
-                  )}
-                  {recordingError && <p className="capability-pending" role="alert">{recordingError}</p>}
-                </div>
-              </div>
-            ) : (
-              <div className="capability-panel">
-                <strong>先连接手机</strong>
-                <p className="capability-pending">截图与录像需要先在「连接」页连接并授权手机。文件传输不依赖镜像，见下方「文件传输」面板。</p>
-              </div>
-            )}
-
-            {/* 文件传输（X10-74 / X10-75 重设计）。
-                移出 {readyDevice ? ...} 门禁：取回/发送走 adb 通道，与镜像会话无关。
-                X10-75 的设计修正（纯视觉 + 状态表达，不动传输逻辑）：
-                - 操作列**固定宽度并右对齐**（旧实现文件名多长决定按钮位置，视觉上散乱）；
-                - 每行按自己的取回结果显示「已取回 ✓」而不是重复的「取回到电脑」；
-                - 按文件类型分组（安装包 / 文档 / 其他），小白用户更容易找；
-                - 提示语只说**这一个文件**，不说"已保存到文件夹"（会被读成全部都存好了）。 */}
-            <div className="capability-panel transfer-panel" aria-live="polite" style={{ marginTop: 16 }}>
-              <div className="transfer-head">
-                <div>
-                  <strong>文件传输</strong>
-                  <p className="capability-pending">
-                    手机「下载 / MirrorDock」与这台电脑之间互传，只经过你自己的数据线或局域网。
-                  </p>
-                </div>
-                <div className="transfer-actions">
-                  <button className="btn btn-secondary" type="button" disabled={transferBusy} onClick={() => void sendFileTo(transferDeviceSerial ?? "")}>
-                    {transferBusy ? "正在处理…" : "发送到手机"}
-                  </button>
-                  <button className="ghost-button" type="button" disabled={transferBusy || fetchingName !== null} onClick={() => transferDeviceSerial && void refreshDeviceFiles(transferDeviceSerial)}>
-                    刷新
-                  </button>
-                </div>
-              </div>
-              {deviceFiles !== null && deviceFiles.length > 0 ? (
-                <>
-                  {/* 「打开文件夹」上移到列表级：8 行里 8 个「在文件夹中显示」指向同一个
-                      目录，是纯冗余，也是操作列宽度不稳定的元凶。这里一次解决三件事：
-                      列宽恒定、噪音少 7 个元素、"文件去哪了"有了全局答案。 */}
-                  <div className="transfer-toolbar">
-                    <span>取回后保存在 <span className="transfer-toolbar-dest">下载 / MirrorDock</span></span>
-                    <button className="ghost-button" type="button" onClick={() => void openFetchedFolder()}>
-                      打开文件夹
-                    </button>
-                  </div>
-                  {transferGroups.map((group) => (
-                    <section key={group.kind} className="transfer-group">
-                      <h4 className="transfer-group-title">
-                        {group.label}
-                        {group.kind === "installer" && (
-                          <span className="transfer-group-hint">装到手机上的程序文件</span>
-                        )}
-                        <span className="transfer-group-count">{group.files.length}</span>
-                      </h4>
-                      {/* 列表级 grid + 行 display:contents → 操作列全列表对齐 */}
-                      <ul className="transfer-list">
-                        {group.files.map((name) => {
-                          const receipt = fetchedFiles[name];
-                          const fetching = fetchingName === name;
-                          const failure = fetchErrors[name];
-                          return (
-                            <li key={name} className="transfer-file-row">
-                              <div className={`transfer-file-cell${receipt ? " done" : ""}${failure ? " failed" : ""}`}>
-                                <span className="transfer-name">
-                                  <span className="transfer-file-name" title={name}>{name}</span>
-                                  {failure && <span className="transfer-row-error">{failure}</span>}
-                                </span>
-                              </div>
-                              <div className="transfer-row-actions">
-                                {fetching ? (
-                                  <span className="transfer-row-state busy">正在取回…</span>
-                                ) : receipt ? (
-                                  <span className="transfer-row-state ok">已取回</span>
-                                ) : failure ? (
-                                  <button className="text-button" type="button" onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>重试</button>
-                                ) : (
-                                  <button className="text-button" type="button" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>取回到电脑</button>
-                                )}
-                                <button className="text-button danger" type="button" disabled={fetchingName !== null} onClick={() => void confirmDeleteDeviceFile(name)}>删除</button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  ))}
-                  {/* 计数即可，不再重复"取回不会删除原件"这类防御性解释（删除处已有确认）。 */}
-                  <p className="transfer-summary">
-                    共 {deviceFiles.length} 个文件
-                    {fetchedCount > 0 && `，${fetchedCount} 个已取回`}
-                  </p>
-                </>
-              ) : (
-                <p className="capability-pending">
-                  {transferBusy || fetchingName
-                    ? "正在读取手机上的文件…"
-                    : deviceFiles
-                      ? "手机的「下载 / MirrorDock」当前没有文件。手机上发送文件到这里后，刷新即可看到。"
-                      : "尚未读取。点「刷新」查看手机「下载 / MirrorDock」里的文件。"}
-                </p>
-              )}
-              {transferMessage && <p className="apply-notice" role="status">{transferMessage}</p>}
-              {transferError && <p className="capability-pending" role="alert">{transferError}</p>}
-            </div>
-
-            {/* X10-74：APK 安装需要已就绪设备（要下发到设备），留在原门禁内。 */}
-            {readyDevice && (
-              <div className="capability-panel apk-panel" aria-live="polite" style={{ marginTop: 16 }}>
-                  <strong>安装 APK</strong>
-                  <p className="capability-pending">选择本机的 .apk 安装包，一键装到手机（覆盖安装、保留应用数据）。</p>
-                  <div className="action-row">
-                    <button className="btn btn-secondary" type="button" disabled={apkBusy} onClick={() => void pickApk()}>
-                      {apkPath ? "重新选择安装包" : "选择 APK 安装包"}
-                    </button>
-                    <button className="btn btn-primary btn-sm" type="button" disabled={apkBusy || !apkPath} onClick={() => void installApk(readyDevice.serial)}>
-                      {apkBusy ? "正在安装…" : "安装到手机"}
-                    </button>
-                  </div>
-                  {apkPath && <p className="screenshot-path">{apkPath}</p>}
-                  {apkReceipt && (
-                    <div className="screenshot-result">
-                      <p className="capability-summary">{apkReceipt.file_name} · {formatBytes(apkReceipt.bytes)} · {apkReceipt.summary}</p>
-                    </div>
-                  )}
-                  {apkMessage && <p className="apply-notice" role="status">{apkMessage}</p>}
-                  {apkError && <p className="capability-pending" role="alert">{apkError}</p>}
-                  <p className="capability-pending">安装由手机系统完成，需你在手机上确认（如「安装未知应用」）；安装包只在电脑与手机之间传输。</p>
-              </div>
-            )}
-
-            {/* X10-66 通知镜像一期：手机转来的通知（伴侣通道，不依赖 USB/ADB 镜像）。
-                只在内存展示最近 50 条，不落盘；转发开关在手机端（默认关）。 */}
-            <div className="capability-panel notify-panel" aria-live="polite" style={{ marginTop: 16 }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <strong>手机通知</strong>
-                {phoneNotifications.length > 0 && (
-                  <button className="text-button" type="button" onClick={() => void clearNotifications()}>
-                    清空（同步手机）
-                  </button>
-                )}
-              </span>
-              {phoneNotifications.length === 0 ? (
-                <p className="capability-pending">
-                  Android 规定：读取通知必须由用户在系统设置里显式授权，电脑端无法静默实现。请在伴侣 App 打开「通知镜像」→ 系统设置授予「通知使用权」，并保持常驻连接在线；通知只在本窗口临时展示，不落盘、不经过云端。
-                </p>
-              ) : (
-                <ul className="transfer-file-list">
-                  {phoneNotifications.map((item, index) => (
-                    <li key={`${item.posted}-${item.pkg}-${index}`} className="notif-item">
-                      <span className="transfer-file-name">
-                        <strong style={{ marginRight: 6 }}>[{item.app || item.pkg}]</strong>
-                        {item.title}
-                        {item.text ? `：${item.text}` : ""}
-                      </span>
-                      <span style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>{notificationTime(item.posted)}</span>
-                      {/* X10-69 快捷回复：仅通知自带 RemoteInput 回复动作时展示。 */}
-                      {item.replyable && item.key && (
-                        <div className="notif-reply">
-                          <input
-                            value={notifReplyDrafts[item.key] ?? ""}
-                            placeholder={`回复 ${item.app || item.pkg}…`}
-                            maxLength={500}
-                            disabled={notifReplyBusy === item.key}
-                            onChange={e => setNotifReplyDrafts(prev => ({ ...prev, [item.key as string]: e.target.value }))}
-                            onKeyDown={e => {
-                              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                                void sendNotificationReply({ ...item, key: item.key as string });
-                              }
-                            }}
-                          />
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            type="button"
-                            disabled={notifReplyBusy === item.key || !(notifReplyDrafts[item.key] ?? "").trim()}
-                            onClick={() => void sendNotificationReply({ ...item, key: item.key as string })}
-                          >
-                            {notifReplyBusy === item.key ? "发送中…" : "发送"}
-                          </button>
-                        </div>
-                      )}
-                      {notifReplyNotice && notifReplyNotice.key === item.key && (
-                        <p className={notifReplyNotice.error ? "capability-pending" : "apply-notice"} role="status">
-                          {notifReplyNotice.text}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-
           {/* -- 无线 -------------------------------------------------------- */}
           <section className={`tab-panel ${tab === "wireless" ? "" : "panel-hidden"}`} aria-label="无线">
             {/* X10-148：页标题已在上方页头（连接与授权），这里只保留说明行，去掉重复大标题。 */}
@@ -8327,8 +8331,8 @@ function App() {
                       <h3>使用配对码配对</h3>
                       <p>在手机“无线调试”中选择“使用配对码配对设备”，输入配对地址和 6 位配对码。</p>
                       <div className="connect-pair-row">
-                        <input className="input mono" value={pairEndpoint} onChange={(event) => setPairEndpoint(event.target.value)} placeholder="配对地址 : 端口" autoComplete="off" />
-                        <input className="input mono connect-pair-code" value={pairingCode} onChange={(event) => setPairingCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="6 位配对码" autoComplete="one-time-code" />
+                        <input className="input mono" value={pairEndpoint} onChange={(event) => setPairEndpoint(event.target.value)} placeholder="配对地址 : 端口" autoComplete="off" aria-label="配对地址与端口" />
+                        <input className="input mono connect-pair-code" value={pairingCode} onChange={(event) => setPairingCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="6 位配对码" autoComplete="one-time-code" aria-label="6 位配对码" />
                         <button className="btn btn-secondary" type="button" disabled={wirelessBusy} onClick={() => void pairAndConnect()}>{wirelessBusy ? "正在配对…" : "配对"}</button>
                       </div>
                     </div>
@@ -9227,7 +9231,16 @@ function App() {
         {/* ⌘K 命令面板：19 个跳页 + 7 个真实动作；无设备的动作跳连接页（如实降级）。 */}
         {cmdkOpen && (
           <div className="cmdk-mask" onClick={(event) => { if (event.target === event.currentTarget) setCmdkOpen(false); }}>
-            <div className="cmdk" role="dialog" aria-modal="true" aria-label="命令面板">
+            <div
+              className="cmdk"
+              role="dialog"
+              aria-modal="true"
+              aria-label="命令面板"
+              onKeyDown={(event) => {
+                // X10-218：焦点落在列表项按钮上时 Esc 也能关闭（输入框自身已有同名处理）。
+                if (event.key === "Escape") { event.preventDefault(); setCmdkOpen(false); }
+              }}
+            >
               <input
                 className="cmdk-input"
                 type="text"
@@ -9241,7 +9254,7 @@ function App() {
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown") { event.preventDefault(); setCmdkIndex((i) => Math.min(i + 1, cmdkResults.length - 1)); }
                   else if (event.key === "ArrowUp") { event.preventDefault(); setCmdkIndex((i) => Math.max(i - 1, 0)); }
-                  else if (event.key === "Enter") { event.preventDefault(); cmdkResults[cmdkIndex]?.run(); setCmdkOpen(false); }
+                  else if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); cmdkResults[cmdkIndex]?.run(); setCmdkOpen(false); }
                   else if (event.key === "Escape") { event.preventDefault(); setCmdkOpen(false); }
                 }}
               />
@@ -9272,6 +9285,32 @@ function App() {
           </div>
         )}
 
+        {/* X10-218：统一确认对话框（卸载应用 / 删除手机文件 / 文件管理删除）。
+            遮罩点击、Esc、「取消」都视为放弃；破坏性动作用 danger 主按钮。 */}
+        {confirmDialog && (
+          <div
+            className="confirm-mask"
+            onClick={(event) => { if (event.target === event.currentTarget) closeConfirm(false); }}
+          >
+            <div className="confirm-dialog" role="dialog" aria-modal="true" aria-label={confirmDialog.title}>
+              <h3>{confirmDialog.title}</h3>
+              <p>{confirmDialog.message}</p>
+              <div className="confirm-actions">
+                <button type="button" ref={confirmCancelRef} className="secondary-button" onClick={() => closeConfirm(false)}>
+                  {confirmDialog.cancelLabel}
+                </button>
+                <button
+                  type="button"
+                  className={`primary-button${confirmDialog.danger ? " confirm-danger" : ""}`}
+                  onClick={() => closeConfirm(true)}
+                >
+                  {confirmDialog.confirmLabel}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <footer className="statusbar">
           <span className={`status-dot ${readyDevice ? "ready" : sessionActive ? "ready" : "idle"}`} aria-hidden="true" />
           <span>{currentDeviceLabel ?? topbarStatus}</span>
@@ -9288,7 +9327,7 @@ function App() {
               <div className="card-head">
                 <h3 className="card-title">{galleryLightbox.name}</h3>
                 <span className="spacer" />
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGalleryLightbox(null)}>关闭</button>
+                <button type="button" ref={lightboxCloseRef} className="btn btn-secondary btn-sm" onClick={() => setGalleryLightbox(null)}>关闭</button>
               </div>
               <img
                 src={galleryLightbox.src}
