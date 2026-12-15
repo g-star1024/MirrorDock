@@ -1098,12 +1098,12 @@ const stateCopy: Record<DeviceState, { label: string; detail: string }> = {
 
 // X10-150：设备中心「常用工具」六宫格——全部是既存真实视图的跳转入口，没有假能力。
 const HOME_TOOLS: { view: AssistantViewKey; title: string; hint: string; icon: string; tone: string }[] = [
-  { view: "mirror", title: "镜像控制", hint: "画面 · 键鼠直输", icon: "M8 5l11 7-11 7z", tone: "c1" },
-  { view: "files", title: "文件传输", hint: "双向传输 · 本机目录", icon: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", tone: "c2" },
-  { view: "apps", title: "应用管理", hint: "列表 / 卸载 / 导出", icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", tone: "c3" },
-  { view: "notify", title: "通知中心", hint: "实时镜像 · 按应用筛选", icon: "M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4", tone: "c4" },
-  { view: "shot", title: "截图", hint: "保存到本机", icon: "M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z", tone: "c5" },
-  { view: "info", title: "设备信息", hint: "只读诊断摘要", icon: "M12 11v5M12 8h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", tone: "c6" },
+  { view: "mirror", title: "镜像控制", hint: "画面、键鼠与画质", icon: "M8 5l11 7-11 7z", tone: "c1" },
+  { view: "files", title: "文件传输", hint: "手机发送区与双向互传", icon: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", tone: "c2" },
+  { view: "apps", title: "应用管理", hint: "启动、导出与卸载", icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", tone: "c3" },
+  { view: "album", title: "相册", hint: "按图片和视频取回", icon: "M4 5h16v14H4zM8 10l2 2 3-4 4 6H7z", tone: "c4" },
+  { view: "notify", title: "通知中心", hint: "授权后实时镜像", icon: "M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4", tone: "c5" },
+  { view: "shot", title: "截图与录像", hint: "保存到本机，不自动上传", icon: "M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z", tone: "c6" },
 ];
 
 // X10-150：设备中心「最近任务」——本应用运行期间真实执行过的操作记录，
@@ -1113,6 +1113,7 @@ type RecentTask = { id: number; title: string; status: "done" | "failed" | "acti
 // 左侧导航（参照 ToDesk / UU 远程的分栏布局）。每个面板都常驻渲染、由 CSS
 // 控制显隐：切换导航不销毁任何状态（输入框内容、上传结果都不丢）。
 type TabKey = "home" | "tools" | "wireless" | "settings" | "help";
+type ConnectMode = "usb" | "wireless" | "companion";
 const LEGACY_VIEWS = new Set<AssistantViewKey>(["home", "connect", "settings", "help"]);
 
 // X10-144：设置中心二级分组导航。每一项对应一个既存设置卡；卡片 DOM 与事件
@@ -1141,10 +1142,9 @@ const THEME_DOT: Record<UiThemeKey, string> = {
   e: "#8fb4ff",
 };
 
-// 命令面板里可执行的页头过滤视图：这些页面才有可筛选的表格行。
+// 页头过滤只服务通用数据表；应用、相册、通知与文件管理使用各自区域内的搜索。
 const FILTERABLE_VIEWS = new Set<AssistantViewKey>([
-  // X10-146：应用管理的筛选框改为预览同款「卡头搜索」，与表格同属一张卡。
-  "multi", "mirror", "keymap", "replay", "shot", "album", "notify",
+  "multi", "keymap", "schedule", "install",
 ]);
 
 // Context Panel（右栏）只在设备相关的视图渲染（重设计 §4：右栏从全量降级为情境面板）。
@@ -1326,7 +1326,7 @@ function App() {
   const [isLaunching, setIsLaunching] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
-  const [wirelessExpanded, setWirelessExpanded] = useState(false);
+  const [connectMode, setConnectMode] = useState<ConnectMode>("usb");
   const [pairEndpoint, setPairEndpoint] = useState("");
   const [connectEndpoint, setConnectEndpoint] = useState("");
   const [pairingCode, setPairingCode] = useState("");
@@ -1471,7 +1471,7 @@ function App() {
   // 已有显示会话（录制依赖显示会话），失败会如实写进运行日志。
   const [recordPlans, setRecordPlans] = useState<RecordPlan[]>(() => readRecordPlans());
   const [planRunLog, setPlanRunLog] = useState<{ at: number; planName: string; text: string; error: boolean }[]>([]);
-  const [draftPlan, setDraftPlan] = useState({ name: "", time: "09:30", duration: "15" });
+  const [draftPlan, setDraftPlan] = useState({ name: "", time: "09:30", duration: "15", network: "wifi" as "wifi" | "any" });
   const planLastRunRef = useRef<Record<string, string>>({});
   const planStopRef = useRef<{ at: number; planId: string } | null>(null);
   // 诊断包：默认不生成、不落盘；预览后由用户显式导出。
@@ -2012,8 +2012,9 @@ function App() {
   // 桌面模式相关设置出现在界面上时拉取一次。拉取失败不阻塞——用户仍可手动填包名。
   const [deviceApps, setDeviceApps] = useState<Record<string, DeviceApp[]>>({});
   const deviceAppsInflight = useRef<Set<string>>(new Set());
-  async function ensureDeviceApps(serial?: string | null) {
-    if (!serial || deviceApps[serial] || deviceAppsInflight.current.has(serial)) return;
+  const [appsRefreshing, setAppsRefreshing] = useState(false);
+  async function ensureDeviceApps(serial?: string | null, force = false) {
+    if (!serial || (!force && deviceApps[serial]) || deviceAppsInflight.current.has(serial)) return;
     deviceAppsInflight.current.add(serial);
     try {
       const apps = await invoke<DeviceApp[]>("list_device_apps", { serial });
@@ -2022,6 +2023,16 @@ function App() {
       setDeviceApps((prev) => ({ ...prev, [serial]: [] }));
     } finally {
       deviceAppsInflight.current.delete(serial);
+    }
+  }
+
+  async function refreshDeviceApps() {
+    if (!appsTargetSerial || appsRefreshing) return;
+    setAppsRefreshing(true);
+    try {
+      await ensureDeviceApps(appsTargetSerial, true);
+    } finally {
+      setAppsRefreshing(false);
     }
   }
 
@@ -2870,7 +2881,7 @@ function App() {
       setRecordingError("计划时长需为 1–240 分钟的整数，时间需为 HH:MM。");
       return;
     }
-    const plan: RecordPlan = { id: newLocalId(), name, time: draftPlan.time, durationMin: duration, enabled: true };
+    const plan: RecordPlan = { id: newLocalId(), name, time: draftPlan.time, durationMin: duration, enabled: true, network: draftPlan.network };
     const next = [...recordPlans, plan];
     setRecordPlans(next);
     writeRecordPlans(next);
@@ -3258,6 +3269,12 @@ function App() {
     });
   }
 
+  // X10-212：对齐原型 removeApk——从安装队列移除单项；安装进行中锁定，避免状态机索引错位。
+  function removeBatchApk(index: number) {
+    if (batchBusy) return;
+    setBatchApks((prev) => prev.filter((_, current) => current !== index));
+  }
+
   // -- X10-161 相册媒体库 --
 
   async function refreshGallery() {
@@ -3533,9 +3550,14 @@ function App() {
 
   // X10-140 映射方案导出 / 导入：备份成 .json 文件、在机器之间迁移。
   // 导入内容逐条校验，坏条目丢弃；导入成功立即写 localStorage。
-  async function exportKeymaps() {
+  // X10-204：「我的方案」表支持行内单方案导出；不传参时保持导出全部方案的原行为。
+  async function exportKeymaps(target?: KeymapProfile) {
     setKeymapError(null);
     setKeymapNotice(null);
+    if (!keymaps.profiles.length) {
+      setKeymapError("当前没有可导出的映射方案。");
+      return;
+    }
     try {
       const path = await saveFilePicker({
         title: "导出键位映射方案",
@@ -3543,8 +3565,9 @@ function App() {
         filters: [{ name: "JSON 文件", extensions: ["json"] }],
       });
       if (!path) return;
-      await invoke("write_export_file", { path, contents: keymapsToJson(keymaps) });
-      setKeymapNotice("映射方案已导出，可以在其他电脑上用「导入方案」恢复。");
+      const payload = target ? { profiles: [target], activeId: target.id } : keymaps;
+      await invoke("write_export_file", { path, contents: keymapsToJson(payload) });
+      setKeymapNotice(target ? `方案「${target.name}」已导出。` : "映射方案已导出，可以在其他电脑上用「导入方案」恢复。");
     } catch (error) {
       setKeymapError(errorMessage(error, "导出没有完成。"));
     }
@@ -3955,9 +3978,11 @@ function App() {
       // 与本地脚本去重（按 id 覆盖同名脚本，其余追加）。
       const merged = [...replays];
       for (const script of parsed) {
+        // 旧版导出文件没有 updatedAt，导入时刻作为初始更新时间。
+        const withTime = { ...script, updatedAt: script.updatedAt ?? Date.now() };
         const index = merged.findIndex((item) => item.id === script.id);
-        if (index >= 0) merged[index] = script;
-        else merged.push(script);
+        if (index >= 0) merged[index] = withTime;
+        else merged.push(withTime);
       }
       persistReplays(merged);
       setReplayNotice(`已导入 ${parsed.length} 个回放脚本；坏步已自动跳过。`);
@@ -3971,6 +3996,7 @@ function App() {
       id: newLocalId(),
       name: `脚本 ${replays.length + 1}`,
       steps: [],
+      updatedAt: Date.now(),
     };
     persistReplays([...replays, script]);
     setActiveReplayId(script.id);
@@ -3984,8 +4010,13 @@ function App() {
     if (activeReplayId === id) setActiveReplayId(null);
   }
 
+  // 步骤的增删改都收口到这里，统一维护更新时间（X10-206「更新时间」列）。
   function updateActiveScript(mutate: (script: ReplayScript) => ReplayScript) {
-    persistReplays(replays.map((script) => (script.id === activeReplayId ? mutate(script) : script)));
+    persistReplays(
+      replays.map((script) =>
+        script.id === activeReplayId ? { ...mutate(script), updatedAt: Date.now() } : script
+      )
+    );
   }
 
   function addReplayStep() {
@@ -4991,7 +5022,7 @@ function App() {
 
   // X10-157：页头动作对齐预览 headerActions——按视图给出「样式 + 行为」，无动作的视图
   // 不渲染按钮（预览非 demo 态这些页头本来就没有按钮；对应功能都在卡头/卡脚/卡内保留）。
-  function viewActionConfig(): { label: string; className: string; onClick: () => void; disabled?: boolean } | null {
+  function viewActionConfig(): { label: string; className: string; onClick: () => void; disabled?: boolean; secondary?: { label: string; onClick: () => void; size?: "sm" | "md"; icon?: string }; secondaryFirst?: boolean } | null {
     switch (view) {
       case "connect":
         return { label: "重新检查", className: "btn btn-secondary", onClick: () => void refreshDevices() };
@@ -5012,20 +5043,86 @@ function App() {
           onClick: () => { if (readyDevice) void startMirroring(readyDevice.serial); else openView("connect"); },
         };
       case "keymap":
+        // X10-204：对齐 V4 原型 keymapPage 页头主按钮「新建方案」；
+        // 「在手机上打开设置」移至右栏手机键盘设置 surface。
         return {
-          label: "打开键盘设置（手机屏）", className: "btn btn-primary",
-          onClick: () => { if (readySerial) void openKeyboardSettings(); else openView("connect"); },
+          label: "新建方案", className: "btn btn-primary",
+          onClick: () => createKeymapProfile(),
         };
       case "schedule":
-        return { label: "添加计划", className: "btn btn-primary", onClick: () => addRecordPlan() };
+        return { label: "添加计划", className: "btn btn-primary", onClick: () => {
+          const input = document.querySelector<HTMLInputElement>('[data-view="schedule"] input[aria-label="计划名称"]');
+          input?.focus({ preventScroll: true });
+          input?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        } };
       case "replay":
         return {
           label: "开始回放", className: "btn btn-primary",
           onClick: () => { if (!readyDevice) openView("connect"); else if (activeReplay) void runReplayScript(activeReplay); },
+          disabled: replayRunning || !activeReplay || activeReplay.steps.length === 0,
+          // X10-206：对齐原型页头，「导入」为次级小按钮（编辑器卡脚保留同功能入口）。
+          secondary: { label: "导入", onClick: () => void importReplays() },
+        };
+      case "shot":
+        return {
+          label: "立即截图", className: "btn btn-primary",
+          onClick: () => { if (readyDevice) void captureScreen(readyDevice.serial); else openView("connect"); },
+          disabled: screenshotBusy,
+        };
+      case "record":
+        return {
+          label: recording?.active ? "结束录制" : "开始录制",
+          className: recording?.active ? "btn btn-danger" : "btn btn-primary",
+          onClick: () => void toggleRecording(),
+          disabled: recordingBusy,
+        };
+      case "install":
+        // X10-212：对齐原型 installPage 页头主按钮「选择 APK」，行为与拖放区一致（接 pickApksBatch）。
+        return {
+          label: "选择 APK", className: "btn btn-primary",
+          onClick: () => void pickApksBatch(),
+          disabled: batchBusy,
+        };
+      case "notify":
+        // X10-213：对齐原型 notifyPage 页头 danger 按钮「清空通知」；无通知时禁用。
+        return {
+          label: "清空通知", className: "btn btn-danger",
+          onClick: () => void clearNotifications(),
+          disabled: phoneNotifications.length === 0,
+        };
+      case "apps":
+        return {
+          label: appsRefreshing ? "刷新中…" : "刷新清单", className: "btn btn-secondary",
+          onClick: () => void refreshDeviceApps(),
+          disabled: appsRefreshing || !appsTargetSerial,
+        };
+      case "files":
+        // X10-208：对齐原型 filesPage 页头「刷新文件」（原卡脚按钮归位页头）。
+        return {
+          label: "刷新文件", className: "btn btn-secondary",
+          onClick: () => { if (transferDeviceSerial) void refreshDeviceFiles(transferDeviceSerial); },
+          disabled: transferBusy || !transferDeviceSerial,
+        };
+      case "fileman":
+        // X10-209：对齐原型 filemanPage 页头——主按钮「上传到当前目录」+ 次级「刷新」。
+        return {
+          label: "上传到当前目录",
+          className: "btn btn-primary",
+          onClick: () => { if (transferDeviceSerial) void fmUpload(transferDeviceSerial); },
+          disabled: !transferDeviceSerial || fmBusy,
+          secondary: {
+            label: "刷新",
+            onClick: () => { if (transferDeviceSerial) void loadFmDir(transferDeviceSerial, fmPath); },
+            // 原型刷新按钮是全尺寸 .btn（34px）+ refresh 图标，不是 .btn-sm。
+            size: "md",
+            icon: "M20 7v5h-5M4 17v-5h5M6.1 8a7 7 0 0 1 11.5-1L20 12M4 12l2.4 5a7 7 0 0 0 11.5-1",
+          },
+          // 原型 fileman 页头顺序为主按钮在前、刷新在后（与 replay 相反）。
+          secondaryFirst: false,
         };
       default:
-        // home / multi / files / shot / record / album / install / apps / notify / help / pro：
-        // 预览页头无按钮，动作全部保留在卡头 / 卡脚 / 卡内原位。
+        // home / multi / album / notify / pro：
+        // 页头无主按钮，动作保留在卡头 / 卡脚 / 卡内原位。
         return null;
     }
   }
@@ -5296,81 +5393,112 @@ function App() {
           ...(diagnosticsError ? [{ kind: "note" as const, text: diagnosticsError, kind_of_alert: "warn" as const }] : []),
         ];
       }
-      case "multi":
+      case "multi": {
+        const multiDevices = check?.devices ?? [];
+        const sessionOnly = activeSessionList.filter((item) => !multiDevices.some((device) => device.serial === item.serial));
+        const multiRows = [
+          ...multiDevices.map((device) => {
+            const own = sessionFor(device.serial);
+            const owned = own?.phase === "connecting" || own?.phase === "streaming";
+            const label = displayLabels[device.serial] ?? device.label;
+            return {
+              key: device.serial,
+              label,
+              channel: connectionLabel(device) || "—",
+              session: owned ? `${own?.phase === "connecting" ? "正在启动" : "镜像进行中"} · 首帧${own?.first_frame === "reached" ? "已到达" : "未确认"}` : device.state === "ready" ? "已连接 · 未开始" : stateCopy[device.state].label,
+              state: device.state === "ready" ? (owned ? "进行中" : "就绪") : device.state === "unauthorized" ? "未授权" : device.state === "offline" ? "离线" : "未知",
+              tone: device.state === "unauthorized" ? "warn" : device.state === "ready" ? "ok" : "neutral",
+              ready: device.state === "ready",
+              owned,
+              serial: device.serial,
+            };
+          }),
+          ...sessionOnly.map((item) => ({
+            key: item.serial,
+            label: displayLabels[item.serial] ?? item.serial,
+            channel: "会话保留",
+            session: `${item.phase} · 首帧${item.first_frame === "reached" ? "已到达" : "未确认"}`,
+            state: "进行中",
+            tone: "ok",
+            ready: false,
+            owned: true,
+            serial: item.serial,
+          })),
+        ];
+        const multiQuery = viewFilter.trim().toLocaleLowerCase();
+        const visibleMultiRows = multiQuery
+          ? multiRows.filter((row) => [row.label, row.serial, row.channel, row.session, row.state].join(" ").toLocaleLowerCase().includes(multiQuery))
+          : multiRows;
         return [
           {
             kind: "stats",
             label: "多端概览",
             items: [
               { label: "在线设备", value: check?.devices.filter((device) => device.state === "ready").length ?? "—", hint: check ? `${check.devices.length} 台已发现` : "正在读取设备" },
-              { label: "进行中会话", value: activeSessionCount },
-              { label: "本机任务", value: recentTasks.length, hint: "最近截图、录制与传输" },
+              { label: "进行中会话", value: activeSessionCount, hint: "独立镜像窗口中的真实会话" },
+              { label: "本机任务", value: recentTasks.length, hint: "本次运行 · 最近截图、录制与传输" },
             ],
           },
           ...(multiCaptureSummary
             ? [{ kind: "note" as const, text: `全部截图结论：${multiCaptureSummary}` }]
             : []),
+          ...(check?.diagnostic ? [{ kind: "note" as const, text: check.diagnostic, kind_of_alert: "danger" as const }] : []),
           {
-            kind: "table",
-            title: "当前设备",
-            tone: 8,
-            columns: ["设备", "状态", "通道", "操作"],
-            loading: isChecking && check === null,
-            loadingText: "正在通过 ADB 读取真实设备与授权状态。",
-            error: check?.diagnostic ?? null,
-            onRetry: () => void refreshDevices(),
-            retryLabel: "重新检查设备",
-            rows: (check?.devices ?? []).map((device) => ({
-              cells: [
-                displayLabels[device.serial] ?? device.label,
-                <span className={`badge ${device.state === "ready" ? "ok" : device.state === "unauthorized" ? "warn" : "neutral"}`}>{device.state === "ready" ? "已就绪" : device.state === "unauthorized" ? "未授权" : device.state === "offline" ? "离线" : "未知"}</span>,
-                connectionLabel(device) || "—",
-                // X10-132：逐设备快捷操作，直接复用开始镜像 / 截图的真实命令。
-                <span key={device.serial} className="assistant-row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={device.state !== "ready" || isLaunching || launchingSerial === device.serial}
-                    onClick={() => void startMirroring(device.serial)}
-                  >
-                    {launchingSerial === device.serial ? "启动中…" : "镜像"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={device.state !== "ready" || screenshotBusy}
-                    onClick={() => void captureScreen(device.serial)}
-                  >
-                    截图
-                  </button>
-                </span>,
-              ],
-              filterText: `${device.label} ${device.state}`,
-            })),
-            empty: "未检测到设备。插上数据线并授权后，这里会显示真实设备。",
+            kind: "custom",
+            children: (
+              <WorkspacePanel
+                title="设备与镜像会话"
+                hint="逐台启动、结束或截图；实时帧率未采集时显示「—」，不用帧率上限冒充实时数据。"
+                actions={<><button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshDevices()} disabled={isChecking}>{isChecking ? "检查中…" : "刷新设备"}</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => void captureAllScreens()} disabled={screenshotBusy}>全部截图</button><button type="button" className="btn btn-danger btn-sm" onClick={() => void stopMirroring()} disabled={isStopping || activeSessionCount === 0}>结束全部</button></>}
+                footer={<><span>{multiQuery ? `显示 ${visibleMultiRows.length} / ${multiRows.length} 台` : `共 ${multiRows.length} 台设备 / 会话保留项`}</span><span className="spacer" /><button type="button" className="btn-ghost" onClick={() => openView("help")}>查看多端与故障说明</button></>}
+              >
+                {isChecking && check === null ? (
+                  <div className="inline-empty" role="status"><strong>正在读取真实设备</strong><span>通过 ADB 检查连接与授权状态。</span></div>
+                ) : multiRows.length === 0 ? (
+                  <div className="empty state-empty">
+                    <span className="empty-icon" aria-hidden="true">◫</span>
+                    <h3>未检测到设备或镜像会话</h3>
+                    <p>插上数据线并在手机上允许 USB 调试；无线设备需先在「连接与授权」中配对。已有会话但设备暂时离线时，会保留结束入口。</p>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void refreshDevices()} disabled={isChecking}>重新检查设备</button>
+                  </div>
+                ) : visibleMultiRows.length === 0 ? (
+                  <div className="empty state-empty">
+                    <span className="empty-icon" aria-hidden="true">⌕</span>
+                    <h3>没有匹配的设备或会话</h3>
+                    <p>没有找到符合「{viewFilter.trim()}」的设备名、序列号、通道或状态，请更换关键词。</p>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewFilter("")}>清除筛选</button>
+                  </div>
+                ) : (
+                  <div className="table-wrap" role="region" aria-label="设备与镜像会话" tabIndex={0}>
+                    <table className="table multi-session-table">
+                      <thead><tr><th>设备</th><th>通道</th><th>会话 / 首帧</th><th>实时帧率</th><th>状态</th><th data-col="ops">操作</th></tr></thead>
+                      <tbody>
+                        {visibleMultiRows.map((row) => (
+                          <tr key={row.key}>
+                            <td className="cell-main">{row.label}<span className="cell-sub mono">{row.serial}</span></td>
+                            <td>{row.channel}</td>
+                            <td>{row.session}</td>
+                            <td className="mono">—</td>
+                            <td><span className={`badge ${row.tone}`}>{row.owned && <span className="dot ok" aria-hidden="true" />}{row.state}</span></td>
+                            <td data-col="ops">
+                              <span className="ops">
+                                {row.owned ? <button type="button" className="btn btn-danger btn-sm" disabled={isStopping} onClick={() => void stopMirroring(row.serial)}>{stoppingSerial === row.serial ? "结束中…" : "结束"}</button> : (
+                                  <button type="button" className="btn btn-primary btn-sm" disabled={!row.ready || isLaunching || launchingSerial === row.serial} onClick={() => void startMirroring(row.serial)}>{launchingSerial === row.serial ? "启动中…" : "开始"}</button>
+                                )}
+                                <button type="button" className="btn btn-secondary btn-sm" disabled={!row.ready || screenshotBusy} onClick={() => void captureScreen(row.serial)}>截图</button>
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </WorkspacePanel>
+            ),
           },
-          {
-            kind: "table",
-            title: "镜像会话",
-            tone: 8,
-            columns: ["设备", "阶段", "首帧"],
-            rows: activeSessionList.map((item) => ({
-              cells: [item.serial ?? "—", item.phase, item.first_frame === "reached" ? "已到达" : "未确认"],
-              filterText: `${item.serial ?? ""} ${item.phase}`,
-            })),
-            empty: "当前没有镜像会话。",
-          },
-          {
-            kind: "actions",
-            actions: [
-              { label: "刷新设备", onClick: () => void refreshDevices(), disabled: isChecking },
-              // X10-139：对所有就绪设备各截一张，文件名带序列号不互相覆盖。
-              { label: "一键全部截图", onClick: () => void captureAllScreens(), disabled: screenshotBusy },
-              { label: "结束全部", onClick: () => void stopMirroring(), disabled: isStopping || activeSessionCount === 0, danger: true },
-            ],
-          },
-          // X10-159：静态说明移入帮助中心知识库（kb-multi）。
         ];
+      }
       case "mirror": {
         const mirrorError = launchError ?? sessionError ?? (session?.error ? sessionErrorText(session, "") : null);
         const qualityLabel = options.quality === "smooth" ? "流畅 · 1024 / 2 Mbps" : options.quality === "sharp" ? "清晰 · 2560 / 16 Mbps" : "均衡 · 1920 / 8 Mbps";
@@ -5440,78 +5568,157 @@ function App() {
         ];
       }
       case "present":
+        // X10-204：对齐 V4 原型 presentPage——permission-steps 横向三步带 +
+        // home-grid 双栏（左「演示设置」2 个 switch 行 + 窗口排列行；右「演示材料」
+        // 空态 surface，有文件时替换为真实文件表）。演示控制/演示增强等功能扩展收归网格下方。
         return [
           {
-            kind: "checklist",
-            title: "就绪检查",
-            tone: 3,
-            items: [
-              { label: "目标设备已连接", ok: !!readyDevice, why: readyDevice ? (displayLabels[readyDevice.serial] ?? readyDevice.label) : (
-                <>未连接手机 <button type="button" className="btn-ghost" onClick={() => openView("connect")}>去连接</button></>
-              ) },
-              { label: "镜像引擎可用", ok: scrcpyReady, why: scrcpyReady ? "scrcpy 4.1" : "不可用" },
-              { label: "桌面模式", ok: true, why: options.desktop_mode ? "开启" : "关闭" },
-              { label: "活动会话", ok: activeSessionCount > 0, why: activeSessionCount > 0 ? `${activeSessionCount} 台进行中` : "未开始" },
-            ],
+            kind: "custom",
+            children: (
+              <div className="permission-steps">
+                {[
+                  { title: "目标设备", desc: readyDevice ? (displayLabels[readyDevice.serial] ?? readyDevice.label) : "尚未连接", ok: !!readyDevice },
+                  { title: "镜像引擎", desc: scrcpyReady ? "scrcpy 4.1 可用" : "镜像引擎不可用", ok: scrcpyReady },
+                  { title: "窗口排列", desc: "单屏演示无需辅助功能权限", ok: true },
+                ].map((step) => (
+                  <div key={step.title} className={`permission-step${step.ok ? "" : " is-warn"}`}>
+                    <b>{step.ok ? "✓" : "!"} {step.title}</b>
+                    <span>{step.desc}</span>
+                  </div>
+                ))}
+              </div>
+            ),
           },
           {
-            kind: "actions",
-            actions: [
-              { label: "开始演示", primary: true, onClick: () => readyDevice ? void startMirroring(readyDevice.serial) : openView("connect"), disabled: isLaunching || !scrcpyReady },
-              { label: "结束演示", onClick: () => void stopMirroring(), disabled: isStopping || activeSessionCount === 0, danger: true },
-              { label: options.desktop_mode ? "关闭桌面模式" : "开启桌面模式", onClick: () => void applyOptionsUpdate({ ...options, desktop_mode: !options.desktop_mode }), disabled: applyingOptions },
-              // X10-186：手机麦克风采集，隐私默认关 + 显式开启；开启时强制保留系统声音转发（audio=true）。
-              { label: options.mic_audio ? "关闭手机麦克风采集" : "开启手机麦克风采集", onClick: () => void applyOptionsUpdate({ ...options, mic_audio: !options.mic_audio, audio: options.mic_audio ? options.audio : true }), disabled: applyingOptions || options.camera_source },
-              // X10-189 阶段2：镜像窗口叠加层（激光笔/白板）与多屏排版。
-              { label: overlayActive === "laser" ? "关闭激光笔" : "激光笔", onClick: () => void (overlayActive === "laser" ? closeMirrorOverlay() : openMirrorOverlay("laser")), disabled: activeSessionCount === 0 },
-              { label: overlayActive === "whiteboard" ? "关闭白板" : "白板标注", onClick: () => void (overlayActive === "whiteboard" ? closeMirrorOverlay() : openMirrorOverlay("whiteboard")), disabled: activeSessionCount === 0 },
-              { label: "全部排列", onClick: () => void arrangeMirrorWindows(), disabled: arrangeBusy || activeSessionCount === 0 },
-              { label: "查看演示指南", onClick: () => { setExpandedKbIds(new Set(["kb-demo"])); openView("help"); } },
-            ],
+            kind: "custom",
+            children: (
+              <div className="home-grid present-grid">
+                <section>
+                  <div className="section-head">
+                    <h2>演示设置</h2>
+                  </div>
+                  <div className="card present-settings-card">
+                    <div className="setting-row">
+                      <div className="setting-info">
+                        <span className="setting-name">显示触摸点</span>
+                        <span className="setting-desc">让观众看清你的点按位置。</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="switch"
+                        role="switch"
+                        aria-checked={options.show_touches}
+                        aria-label="显示触摸点"
+                        disabled={applyingOptions}
+                        onClick={() => void applyOptionsUpdate({ ...options, show_touches: !options.show_touches })}
+                      />
+                    </div>
+                    <div className="setting-row">
+                      <div className="setting-info">
+                        <span className="setting-name">演示时保持唤醒</span>
+                        <span className="setting-desc">会话期间避免手机自动熄屏。</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="switch"
+                        role="switch"
+                        aria-checked={options.keep_awake}
+                        aria-label="演示时保持唤醒"
+                        disabled={applyingOptions}
+                        onClick={() => void applyOptionsUpdate({ ...options, keep_awake: !options.keep_awake })}
+                      />
+                    </div>
+                    <div className="setting-row">
+                      <div className="setting-info">
+                        <span className="setting-name">多设备窗口排列</span>
+                        <span className="setting-desc">将多个镜像窗口按网格排列；macOS 需辅助功能权限。</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        onClick={() => void arrangeMirrorWindows()}
+                        disabled={arrangeBusy || activeSessionCount === 0}
+                      >
+                        {arrangeBusy ? "排列中…" : "全部排列"}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+                <section>
+                  <div className="section-head">
+                    <h2>演示材料</h2>
+                    {deckSlides.length > 0 ? (
+                      <>
+                        <span className="muted small">{deckSlides.length} 个本机文件</span>
+                        <div className="actions">
+                          <button type="button" className="btn btn-sm btn-secondary" onClick={() => void addDeckSlides()}>添加文件</button>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                  {deckSlides.length === 0 ? (
+                    <div className="card empty present-material-empty">
+                      <div className="empty-icon">
+                        <NavIcon d="M4 5h16v14H4zM7 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 18l5-5 4 4 3-3 3 3" />
+                      </div>
+                      <h3>图片与 PDF 逐张投屏</h3>
+                      <p>演示文件只在本机读取，不会上传；投屏时推送到手机并在镜像窗口展示。</p>
+                      <button type="button" className="btn btn-secondary" onClick={() => void addDeckSlides()}>选择演示文件</button>
+                    </div>
+                  ) : (
+                    <section className="card present-deck-card">
+                      {deckNotice && <p className="notice ok">{deckNotice}</p>}
+                      {deckError && <p className="notice bad">{deckError}</p>}
+                      <div className="table-wrap" role="region" aria-label="演示材料" tabIndex={0}>
+                        <table className="table">
+                          <thead>
+                            <tr><th>#</th><th>文件</th><th>操作</th></tr>
+                          </thead>
+                          <tbody>
+                            {deckSlides.map((slide, index) => (
+                              <tr key={`${slide.path}-${index}`}>
+                                <td className="muted">{index + 1}</td>
+                                <td className="cell-name" title={slide.name}>{slide.name}</td>
+                                <td className="cell-actions">
+                                  <button type="button" className="btn-ghost" onClick={() => previewDeckSlide(slide)}>预览</button>
+                                  <button type="button" className="btn-ghost" disabled={deckPresenting === slide.path} onClick={() => void presentDeckSlide(slide)}>
+                                    {deckPresenting === slide.path ? "投屏中…" : "投屏到手机"}
+                                  </button>
+                                  <button type="button" className="btn-ghost" disabled={index === 0} onClick={() => moveDeckSlide(index, -1)} aria-label={`上移 ${slide.name}`}>↑</button>
+                                  <button type="button" className="btn-ghost" disabled={index === deckSlides.length - 1} onClick={() => moveDeckSlide(index, 1)} aria-label={`下移 ${slide.name}`}>↓</button>
+                                  <button type="button" className="btn-ghost danger" onClick={() => removeDeckSlide(index)}>移除</button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+                </section>
+              </div>
+            ),
           },
-          // X10-187 演示文稿管理：本机演示文件列表 + 「投屏到手机」逐张展示。
           {
             kind: "custom",
             children: (
               <section className="card">
                 <div className="card-head">
-                  <h3 className="card-title">演示文稿</h3>
-                  <span className="badge neutral">{deckSlides.length} 张</span>
+                  <h3 className="card-title">演示控制</h3>
                   <span className="spacer" />
-                  <button type="button" className="btn btn-ghost" onClick={() => void addDeckSlides()}>添加文件</button>
                 </div>
                 <div className="card-body">
-                  <p className="hint">把演示用的图片 / PDF 加入列表；投屏时点「投屏到手机」，文件会被推到手机并在手机上打开，镜像窗口随之显示（再点一下「开始演示」即可全屏投到投影仪）。列表只保存在本机。</p>
-                  {deckNotice && <p className="notice ok">{deckNotice}</p>}
-                  {deckError && <p className="notice bad">{deckError}</p>}
-                  {deckSlides.length === 0 ? (
-                    <div className="empty hint"><p>还没有演示文件；点「添加文件」选择图片或 PDF。</p></div>
-                  ) : (
-                    <div className="table-wrap" role="region" aria-label="演示文稿" tabIndex={0}>
-                      <table className="table">
-                        <thead>
-                          <tr><th>#</th><th>文件</th><th>操作</th></tr>
-                        </thead>
-                        <tbody>
-                          {deckSlides.map((slide, index) => (
-                            <tr key={`${slide.path}-${index}`}>
-                              <td className="muted">{index + 1}</td>
-                              <td className="cell-name" title={slide.name}>{slide.name}</td>
-                              <td className="cell-actions">
-                                <button type="button" className="btn-ghost" onClick={() => previewDeckSlide(slide)}>预览</button>
-                                <button type="button" className="btn-ghost" disabled={deckPresenting === slide.path} onClick={() => void presentDeckSlide(slide)}>
-                                  {deckPresenting === slide.path ? "投屏中…" : "投屏到手机"}
-                                </button>
-                                <button type="button" className="btn-ghost" disabled={index === 0} onClick={() => moveDeckSlide(index, -1)} aria-label={`上移 ${slide.name}`}>↑</button>
-                                <button type="button" className="btn-ghost" disabled={index === deckSlides.length - 1} onClick={() => moveDeckSlide(index, 1)} aria-label={`下移 ${slide.name}`}>↓</button>
-                                <button type="button" className="btn-ghost danger" onClick={() => removeDeckSlide(index)}>移除</button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                  <p className="hint">声音、桌面模式和窗口标注只作用于真实镜像会话。</p>
+                  <div className="present-action-grid">
+                    <button type="button" className="btn btn-danger" onClick={() => void stopMirroring()} disabled={isStopping || activeSessionCount === 0}>结束演示</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => void applyOptionsUpdate({ ...options, desktop_mode: !options.desktop_mode })} disabled={applyingOptions}>{options.desktop_mode ? "关闭桌面模式" : "开启桌面模式"}</button>
+                    {/* X10-186：麦克风采集默认关闭，显式开启；开启时保留系统声音转发。 */}
+                    <button type="button" className="btn btn-secondary" onClick={() => void applyOptionsUpdate({ ...options, mic_audio: !options.mic_audio, audio: options.mic_audio ? options.audio : true })} disabled={applyingOptions || options.camera_source}>{options.mic_audio ? "关闭手机麦克风" : "开启手机麦克风"}</button>
+                    {/* X10-189：镜像窗口叠加层与多屏排版。 */}
+                    <button type="button" className={`btn btn-secondary${overlayActive === "laser" ? " is-active" : ""}`} onClick={() => void (overlayActive === "laser" ? closeMirrorOverlay() : openMirrorOverlay("laser"))} disabled={activeSessionCount === 0}>{overlayActive === "laser" ? "关闭激光笔" : "激光笔"}</button>
+                    <button type="button" className={`btn btn-secondary${overlayActive === "whiteboard" ? " is-active" : ""}`} onClick={() => void (overlayActive === "whiteboard" ? closeMirrorOverlay() : openMirrorOverlay("whiteboard"))} disabled={activeSessionCount === 0}>{overlayActive === "whiteboard" ? "关闭白板" : "白板标注"}</button>
+                    <button type="button" className="btn btn-ghost" onClick={() => { setExpandedKbIds(new Set(["kb-demo"])); openView("help"); }}>查看演示指南</button>
+                  </div>
                 </div>
               </section>
             ),
@@ -5545,23 +5752,116 @@ function App() {
         ];
       case "keymap": {
         const profile = activeKeymapProfile;
+        // X10-204：对齐 V4 原型 keymapPage——home-grid 双栏（左「我的方案」4 列表，
+        // 右「手机键盘设置」surface）+「按键绑定预览」setting-row surface。
+        // 方案编辑器、测试面板、全局快捷键等真实功能扩展收归下方卡片。
+        const sceneSummary = (item: KeymapProfile) => {
+          if (item.bindings.length === 0) return "尚未添加映射";
+          const labels: Record<string, string> = { key: "按键", tap: "点击", swipe: "滑动" };
+          const counts = new Map<string, number>();
+          for (const binding of item.bindings) {
+            counts.set(binding.action.kind, (counts.get(binding.action.kind) ?? 0) + 1);
+          }
+          return [...counts.entries()].map(([kind, count]) => `${labels[kind] ?? kind} ${count}`).join(" · ");
+        };
+        const focusKeymapEditor = () => {
+          document.querySelector("[data-keymap-editor]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        };
         return [
           {
-            kind: "table",
-            title: "本机全局快捷键",
-            tone: 6,
-            columns: ["动作", "快捷键"],
-            rows: [
-              { cells: ["截图", shortcuts.screenshot], filterText: "截图" },
-              { cells: ["录制开关", shortcuts.record], filterText: "录制" },
-              { cells: ["旋转画面", shortcuts.rotate], filterText: "旋转" },
-            ],
+            kind: "custom",
+            children: (
+              <div className="home-grid keymap-grid">
+                <section>
+                  <div className="section-head">
+                    <h2>我的方案</h2>
+                    <span className="muted small">{keymaps.profiles.length} 个本机方案</span>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr><th>方案</th><th>动作数</th><th>适用场景</th><th /></tr>
+                      </thead>
+                      <tbody>
+                        {keymaps.profiles.length === 0 ? (
+                          <tr><td colSpan={4} className="muted">还没有键位方案；点页头「新建方案」创建。</td></tr>
+                        ) : keymaps.profiles.map((item) => (
+                          <tr key={item.id}>
+                            <td className="cell-title">
+                              {item.name}
+                              {keymaps.activeId === item.id ? <span className="badge ok">当前</span> : null}
+                            </td>
+                            <td>{item.bindings.length}</td>
+                            <td className="muted">{sceneSummary(item)}</td>
+                            <td>
+                              <div className="ops">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  onClick={() => { persistKeymaps({ ...keymaps, activeId: item.id }); focusKeymapEditor(); }}
+                                >
+                                  编辑
+                                </button>
+                                <button type="button" className="btn btn-sm btn-secondary" onClick={() => void exportKeymaps(item)}>导出</button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+                <section>
+                  <div className="section-head">
+                    <h2>手机键盘设置</h2>
+                  </div>
+                  <div className="card keymap-keyboard-card">
+                    <p className="small muted keymap-keyboard-hint">键盘直输无响应或字符错误时，请在手机上确认实体键盘布局为“英语（美国）”。</p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={!readySerial || keyboardBusy}
+                      onClick={() => void openKeyboardSettings()}
+                    >
+                      {keyboardBusy ? "正在处理…" : "在手机上打开设置"}
+                    </button>
+                  </div>
+                </section>
+              </div>
+            ),
           },
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head"><h3 className="card-title">键位映射方案</h3><span className="spacer" /></div>
+              <section className="keymap-preview-section">
+                <div className="section-head">
+                  <h2>按键绑定预览</h2>
+                  <span className="muted small">选择方案后可编辑</span>
+                </div>
+                <div className="card keymap-preview">
+                  {!profile || profile.bindings.length === 0 ? (
+                    <p className="hint">选择一个方案并添加映射后，这里会列出物理键与注入动作的对应关系。</p>
+                  ) : profile.bindings.map((binding) => (
+                    <div className="setting-row" key={binding.physicalKey}>
+                      <span className="grow">{binding.label}</span>
+                      <span className="grow muted">{describeAction(binding.action)}</span>
+                      <kbd className="mono">{physicalKeyLabel(binding.physicalKey)}</kbd>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={focusKeymapEditor}>修改</button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ),
+          },
+          {
+            kind: "custom",
+            children: (
+              <section className="card" data-keymap-editor>
+                <div className="card-head">
+                  <h3 className="card-title">方案编辑器</h3>
+                  {profile ? <span className="badge neutral">{profile.name} · {profile.bindings.length} 条映射</span> : null}
+                  <span className="spacer" />
+                </div>
                 <div className="card-body">
                   <div className="assistant-chip-row" role="group" aria-label="映射方案">
                     {keymaps.profiles.map((item) => (
@@ -5632,8 +5932,11 @@ function App() {
                         {keymapNotice && <p className="hint" role="status">{keymapNotice}</p>}
                         <div className="plan-foot">
                           {/* X10-140：方案备份与迁移，走本机 .json 文件。 */}
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void exportKeymaps()}>导出方案</button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void exportKeymaps()}>导出全部</button>
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void importKeymaps()}>导入方案</button>
+                          {options.desktop_mode ? (
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void restoreDesktopView()} disabled={keyboardBusy}>恢复桌面模式画面</button>
+                          ) : null}
                           <button type="button" className="btn-ghost danger" style={{ marginInlineStart: "auto" }} onClick={() => deleteKeymapProfile(profile.id)}>删除方案</button>
                         </div>
                       </article>
@@ -5669,36 +5972,69 @@ function App() {
               </section>
             ),
           },
-          { kind: "actions", actions: [
-            { label: keyboardBusy ? "正在处理…" : "打开键盘设置（手机屏）", onClick: () => readySerial ? void openKeyboardSettings() : openView("connect"), disabled: keyboardBusy },
-            ...(options.desktop_mode ? [{ label: "恢复桌面模式画面", onClick: () => void restoreDesktopView(), disabled: keyboardBusy }] : []),
-          ] },
+          // 功能扩展：本机全局快捷键（原型无此区块，属真实会话能力，保留在下方）。
+          {
+            kind: "custom",
+            children: (
+              <section className="card">
+                <div className="card-head"><h3 className="card-title">本机全局快捷键</h3><span className="spacer" /></div>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead><tr><th>动作</th><th>快捷键</th></tr></thead>
+                    <tbody>
+                      <tr><td>截图</td><td className="mono">{shortcuts.screenshot}</td></tr>
+                      <tr><td>录制开关</td><td className="mono">{shortcuts.record}</td></tr>
+                      <tr><td>旋转画面</td><td className="mono">{shortcuts.rotate}</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ),
+          },
           // X10-159：静态说明移入帮助中心知识库（kb-keymap）；这里是操作回执，属动态状态。
           ...(keyboardNotice ? [{ kind: "note" as const, text: keyboardNotice }] : []),
         ];
       }
       case "schedule":
         return [
-          { kind: "kv", title: "录制状态", tone: 4, items: [["录制", recording?.active ? "进行中" : recording ? "已结束" : "未开始"], ["文件", recording?.file_name ?? "—"], ["计划停止", planStopRef.current ? new Date(planStopRef.current.at).toLocaleTimeString() : "无"], ["设备授权", "录制经既有会话，不绕过授权"]] },
+          // X10-207：对齐原型 schedulePage——.notice.warn（时钟图标）直接接
+          // table-wrap 5 列表，外层不套 section/section-head（原型无此骨架）。
           {
-            kind: "table",
-            title: recordPlans.length > 0 ? `录制计划 · ${recordPlans.length}` : "录制计划",
-            tone: 4,
-            columns: ["名称", "时间", "时长", "状态", "操作"],
-            rows: recordPlans.map((plan) => ({
-              cells: [
-                plan.name,
-                `每天 ${plan.time}`,
-                `${plan.durationMin} 分钟`,
-                <span className={`badge ${plan.enabled ? "ok" : "neutral"}`}>{plan.enabled ? "启用" : "暂停"}</span>,
-                <span key={plan.id} className="detail-ops">
-                  <button type="button" className="btn btn-secondary btn-sm" aria-pressed={plan.enabled} onClick={() => toggleRecordPlan(plan.id)}>{plan.enabled ? "暂停" : "启用"}</button>
-                  <button type="button" className="btn-ghost danger" aria-label={`删除计划：${plan.name}`} onClick={() => removeRecordPlan(plan.id)}>删除</button>
-                </span>,
-              ],
-              filterText: `${plan.name} ${plan.time}`,
-            })),
-            empty: "还没有录制计划；填写下方表单添加。",
+            kind: "custom",
+            children: (
+              <>
+                <div className="connect-notice warn" role="status">
+                  <span className="connect-notice-icon" aria-hidden="true"><NavIcon d="M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" /></span>
+                  <span>定时录制依赖已有设备与镜像会话。电脑休眠、应用退出或设备断开时，计划会记录失败原因，不会假装录制成功。</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr><th>计划时间</th><th>录制时长</th><th>网络限制</th><th>状态</th><th>操作</th></tr>
+                    </thead>
+                    <tbody>
+                      {recordPlans.length === 0 ? (
+                        <tr><td colSpan={5} className="muted">还没有录制计划；填写下方表单添加。</td></tr>
+                      ) : recordPlans.map((plan) => (
+                        <tr key={plan.id}>
+                          <td className="cell-title">{plan.name} {plan.time}</td>
+                          <td>{plan.durationMin} 分钟</td>
+                          <td>{plan.network === "wifi" ? "仅 Wi-Fi" : "不限制"}</td>
+                          <td><span className={`badge ${plan.enabled ? "ok" : "neutral"}`}>{plan.enabled ? "已启用" : "已暂停"}</span></td>
+                          <td>
+                            <div className="ops">
+                              <button type="button" className="btn btn-sm" onClick={() => void runPlanRecording(plan)}>立即检查</button>
+                              <button type="button" className="btn btn-sm btn-ghost" aria-pressed={plan.enabled} onClick={() => toggleRecordPlan(plan.id)}>{plan.enabled ? "暂停" : "启用"}</button>
+                              <button type="button" className="btn btn-sm btn-ghost danger" aria-label={`删除计划：${plan.name}`} onClick={() => removeRecordPlan(plan.id)}>删除</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ),
           },
           {
             kind: "custom",
@@ -5710,6 +6046,10 @@ function App() {
                     <input className="input grow" aria-label="计划名称" placeholder="计划名称" value={draftPlan.name} onChange={(e) => setDraftPlan({ ...draftPlan, name: e.target.value })} />
                     <input className="input" aria-label="开始时间" type="time" value={draftPlan.time} onChange={(e) => setDraftPlan({ ...draftPlan, time: e.target.value })} />
                     <input className="input" style={{ width: 88 }} aria-label="时长（分钟）" type="number" min={1} max={240} value={draftPlan.duration} onChange={(e) => setDraftPlan({ ...draftPlan, duration: e.target.value })} />
+                    <select className="select" aria-label="网络限制" value={draftPlan.network} onChange={(e) => setDraftPlan({ ...draftPlan, network: e.target.value as "wifi" | "any" })}>
+                      <option value="wifi">仅 Wi-Fi</option>
+                      <option value="any">不限制</option>
+                    </select>
                     <button type="submit" className="btn btn-primary btn-sm">添加计划</button>
                   </form>
                   {planRunLog.length > 0 && (
@@ -5729,18 +6069,111 @@ function App() {
               </section>
             ),
           },
+          // X10-207：以下为原型没有的真实功能扩展，归位到原型内容之下，不删除。
+          { kind: "kv", title: "录制状态", tone: 4, items: [["录制", recording?.active ? "进行中" : recording ? "已结束" : "未开始"], ["文件", recording?.file_name ?? "—"], ["计划停止", planStopRef.current ? new Date(planStopRef.current.at).toLocaleTimeString() : "无"], ["设备授权", "录制经既有会话，不绕过授权"]] },
           { kind: "actions", actions: [{ label: "开始录制", primary: true, onClick: () => void toggleRecording(), disabled: recordingBusy }, { label: "结束录制", onClick: () => void toggleRecording(), disabled: recordingBusy || !recording?.active, danger: true }] },
           // X10-159：静态说明移入帮助中心知识库（kb-plans），此处只保留动态错误。
           ...(recordingError ? [{ kind: "note" as const, text: recordingError, kind_of_alert: "warn" as const }] : []),
         ];
       case "replay": {
         const script = activeReplay;
+        // X10-206：对齐原型 replayPage「更新时间」列；旧本机数据无 updatedAt
+        // 时诚实显示「—」，不伪造时间。
+        const replayUpdatedText = (item: ReplayScript) => {
+          if (!item.updatedAt) return "—";
+          const date = new Date(item.updatedAt);
+          const hhmm = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+          const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+          const dayDiff = Math.round((startOf(new Date()) - startOf(date)) / 86400000);
+          if (dayDiff === 0) return `今天 ${hhmm}`;
+          if (dayDiff === 1) return `昨天 ${hhmm}`;
+          return `${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`;
+        };
+        const focusReplayEditor = () => {
+          document.querySelector("[data-replay-editor]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        };
         return [
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head"><h3 className="card-title">回放脚本</h3><span className="spacer" /></div>
+              <div className="home-grid replay-grid">
+                <section>
+                  <div className="section-head">
+                    <h2>回放脚本</h2>
+                    <span className="grow" />
+                    <span className="small muted">日常重复操作</span>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr><th>脚本</th><th>步骤</th><th>更新时间</th><th /></tr>
+                      </thead>
+                      <tbody>
+                        {replays.length === 0 ? (
+                          <tr><td colSpan={4} className="muted">还没有回放脚本；在下方步骤编辑器里新建。</td></tr>
+                        ) : replays.map((item) => (
+                          <tr key={item.id}>
+                            <td className="cell-title">{item.name}</td>
+                            <td className="mono">{item.steps.length}</td>
+                            <td className="small muted">{replayUpdatedText(item)}</td>
+                            <td>
+                              <div className="ops">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  onClick={() => { setActiveReplayId(item.id); focusReplayEditor(); }}
+                                >
+                                  编辑
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={replayRunning || item.steps.length === 0}
+                                  onClick={() => void runReplayScript(item)}
+                                >
+                                  运行
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+                <section>
+                  <div className="section-head">
+                    <h2>执行边界</h2>
+                    <span className="grow" />
+                  </div>
+                  <div className="card replay-boundary">
+                    <dl className="kv">
+                      <dt>输入授权</dt><dd>需要已授权设备</dd>
+                      <dt>取消方式</dt><dd>点击停止或移动鼠标</dd>
+                      <dt>敏感输入</dt><dd>不记录密码与屏幕帧</dd>
+                    </dl>
+                    <button
+                      type="button"
+                      className="btn btn-danger replay-boundary-stop"
+                      disabled={!replayRunning}
+                      onClick={() => { replayCancelRef.current = true; }}
+                    >
+                      停止回放
+                    </button>
+                  </div>
+                </section>
+              </div>
+            ),
+          },
+          {
+            kind: "custom",
+            children: (
+              <section className="card" data-replay-editor>
+                <div className="card-head">
+                  <h3 className="card-title">步骤编辑器</h3>
+                  <span className="spacer" />
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={createReplayScript}>＋ 新建脚本</button>
+                </div>
                 <div className="card-body">
                   <div className="assistant-chip-row" role="group" aria-label="回放脚本">
                     {replays.map((item) => (
@@ -5753,7 +6186,6 @@ function App() {
                         {item.name}
                       </button>
                     ))}
-                    <button type="button" className="chip" onClick={createReplayScript}>＋ 新建脚本</button>
                   </div>
                   {script ? (
                     <div className="plan-grid" style={{ marginTop: 12 }}>
@@ -5821,6 +6253,7 @@ function App() {
                           <div className="alert-text"><span>本机已恢复</span> {replays.length} <span>个脚本；点脚本名选中后编排或回放。</span></div>
                         </div>
                       )}
+                      <p className="hint" style={{ marginTop: 12 }}>还没有选中脚本；点上方列表的「编辑」，或新建一个脚本。</p>
                       <div className="assistant-action-row" style={{ marginTop: 8 }}>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => void exportReplays()} disabled={replays.length === 0}>导出脚本</button>
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => void importReplays()}>导入脚本</button>
@@ -5829,22 +6262,6 @@ function App() {
                   )}
                 </div>
               </section>
-            ),
-          },
-          {
-            kind: "actions",
-            actions: [
-              { label: "开始回放", primary: true, onClick: () => script && void runReplayScript(script), disabled: replayRunning || !script || script.steps.length === 0 || !readyDevice },
-              { label: "停止", onClick: () => { replayCancelRef.current = true; }, disabled: !replayRunning, danger: true },
-            ],
-          },
-          {
-            kind: "custom",
-            children: (
-              <details className="card details-block">
-                <summary className="card-head"><h3 className="card-title">能力边界</h3><span className="spacer" /></summary>
-                <div className="card-body">默认禁用操作回放，开启需二次确认；回放文件只保存在本机，不上传；回放期间设备端可见操作，不做静默注入。</div>
-              </details>
             ),
           },
           // X10-159：静态说明移入帮助中心知识库（kb-replay），此处只保留动态回放通知。
@@ -5856,76 +6273,71 @@ function App() {
           {
             kind: "custom",
             children: (
-              <div className="transfer-layout files-split">
-                <section className="card transfer-files-card">
-                  <div className="card-head">                    <h3 className="card-title">手机 → 电脑</h3>
-                    {deviceFiles !== null && <span className="badge neutral">{deviceFiles.length} 项</span>}
-                    <span className="spacer" />
+              <div className="transfer-layout">
+                {/* X10-208：对齐原型 filesPage——左宽栏「手机 → 电脑」3 列表，
+                    右窄栏「电脑 → 手机」dropzone + 手动剪贴板 surface（旧实现左右顺序反转）。 */}
+                <section className="transfer-files-card">
+                  <div className="section-head">
+                    <h2>手机 → 电脑</h2>
+                    <span className="grow" />
+                    {deviceFiles !== null && <span className="small muted">{deviceFiles.length} 项</span>}
                   </div>
-                  {transferGroups.length === 0 ? (
-                    <div className="empty hint">
-                      <p>{deviceFiles === null ? "尚未读取手机文件，点「刷新文件」查看。" : "当前没有可显示文件。"}</p>
-                    </div>
-                  ) : (
-                    <div className="table-wrap" role="region" aria-label="手机发送区" tabIndex={0}>
-                      <table className="table">
-                        <thead>
-                          <tr><th>名称</th><th>状态</th><th data-col="ops">操作</th></tr>
-                        </thead>
-                        <tbody>
-                          {transferGroups.flatMap((group) => group.files.map((name) => (
-                            <tr key={name}>
-                              <td className="cell-main">
-                                <span className="file-name">
-                                  <span className="file-icon" aria-hidden="true"><NavIcon d={fileTypeLabel(name) === "图片" ? "M3 5h18v14H3zM7 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4 18l5-5 4 4 3-3 4 4" : fileTypeLabel(name) === "安装包" ? "M12 3v12m-4-4 4 4 4-4M5 20h14" : "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"} /></span>
-                                  <span className="grow"><span className="cell-title truncate" title={name}>{name}</span><span className="cell-sub">{fileTypeLabel(name)} · 大小未读取</span></span>
-                                </span>
-                              </td>
-                              <td>{fetchedFiles[name] ? <span className="badge ok">已取回</span> : fetchErrors[name] ?? <span className="badge neutral">可取回</span>}</td>
-                              <td data-col="ops">
-                                <span className="ops">
-                                {fetchingName === name ? <span className="hint">正在取回…</span> : fetchedFiles[name] ? <span className="hint">完成</span> : fetchErrors[name] ? (
-                                  <button type="button" className="btn btn-secondary btn-sm" aria-label="重试" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>重试</button>
+                  <div className="table-wrap" role="region" aria-label="手机发送区" tabIndex={0}>
+                    <table className="table">
+                      <thead>
+                        <tr><th>文件</th><th>状态</th><th>操作</th></tr>
+                      </thead>
+                      <tbody>
+                        {transferGroups.length === 0 ? (
+                          <tr><td colSpan={3} className="muted">{deviceFiles === null ? "尚未读取手机文件，点页头「刷新文件」查看。" : "当前没有可显示文件。"}</td></tr>
+                        ) : transferGroups.flatMap((group) => group.files.map((name) => (
+                          <tr key={name}>
+                            <td>
+                              <div className="file-name">
+                                <span className="file-icon" aria-hidden="true"><NavIcon d={fileTypeLabel(name) === "图片" ? "M3 5h18v14H3zM7 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4 18l5-5 4 4 3-3 4 4" : fileTypeLabel(name) === "安装包" ? "M12 3v12m-4-4 4 4 4-4M5 20h14" : "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"} /></span>
+                                <span className="truncate" title={name}>{name}</span>
+                              </div>
+                              <span className="cell-sub">{fileTypeLabel(name)} · 大小未读取</span>
+                            </td>
+                            <td>{fetchedFiles[name] ? <span className="badge ok">已取回</span> : fetchErrors[name] ?? <span className="badge neutral">可取回</span>}</td>
+                            <td>
+                              <div className="ops">
+                                {fetchingName === name ? <span className="hint">正在取回…</span> : fetchedFiles[name] ? (
+                                  <button type="button" className="btn btn-sm" disabled>已取回</button>
+                                ) : fetchErrors[name] ? (
+                                  <button type="button" className="btn btn-sm" aria-label="重试" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>重试</button>
                                 ) : (
-                                  <button type="button" className="btn btn-secondary btn-sm" aria-label="取回到电脑" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>取回</button>
+                                  <button type="button" className="btn btn-sm" aria-label="取回到电脑" disabled={fetchingName !== null} onClick={() => void fetchDeviceFile(transferDeviceSerial ?? "", name)}>取回</button>
                                 )}
-                                <button type="button" className="btn btn-danger btn-sm" disabled={fetchingName !== null} onClick={() => void confirmDeleteDeviceFile(name)}>删除</button>
-                                </span>
-                              </td>
-                            </tr>
-                          )))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                  <div className="card-foot">
-                    <button type="button" className="btn btn-primary" onClick={() => transferDeviceSerial && void refreshDeviceFiles(transferDeviceSerial)} disabled={transferBusy}>刷新文件</button>
-                    <button type="button" className="btn btn-secondary" onClick={() => void openFetchedFolder()}>打开文件夹</button>
+                                <button type="button" className="btn btn-sm btn-ghost danger" disabled={fetchingName !== null} onClick={() => void confirmDeleteDeviceFile(name)}>删除</button>
+                              </div>
+                            </td>
+                          </tr>
+                        )))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="row transfer-foot">
+                    <span className="small muted">文件通道不依赖镜像会话；读取失败会明确显示，不会伪装成空目录。</span>
                     <span className="spacer" />
-                    <span>{deviceFiles ? `共 ${deviceFiles.length} 个文件${fetchedCount > 0 ? `，${fetchedCount} 个已取回` : ""}` : ""}</span>
+                    <button type="button" className="btn btn-sm" onClick={() => void openFetchedFolder()}>打开下载目录</button>
                   </div>
                 </section>
                 <aside className="transfer-side">
-                <section className="card">
-                  <div className="card-head"><h3 className="card-title">电脑 → 手机</h3><span className="spacer" /></div>
-                  <div className="card-body">
-                    <button
-                      type="button"
-                      className="dropzone"
-                      disabled={!transferDeviceSerial || transferBusy}
-                      onClick={() => transferDeviceSerial && void sendFileTo(transferDeviceSerial)}
-                    >
-                      <NavIcon d="M12 16V4m-4 4 4-4 4 4M5 20h14" />
-                      <b>拖入文件，或点击选择</b>
-                      <span>{transferDeviceSerial ? "APK 会进入安装流程，其他文件发送到手机发送区" : "连接设备后可用"}</span>
-                      {transferDeviceSerial && <span className="dropzone-target">目标：{currentDeviceLabel ?? transferDeviceSerial}</span>}
-                    </button>
-                    <p className="setting-note">文件通道走 ADB，不依赖镜像会话；读取失败会明确报错，不会伪装成「没有文件」。</p>
-                  </div>
-                </section>
-                <section className="card clipboard-card">
-                  <div className="card-head"><h3 className="card-title">手动剪贴板</h3><span className="badge neutral">不自动监听</span></div>
-                  <div className="card-body">
+                  <div className="section-head"><h2>电脑 → 手机</h2></div>
+                  <button
+                    type="button"
+                    className="dropzone"
+                    disabled={!transferDeviceSerial || transferBusy}
+                    onClick={() => transferDeviceSerial && void sendFileTo(transferDeviceSerial)}
+                  >
+                    <NavIcon d="M12 16V4m-4 4 4-4 4 4M5 20h14" />
+                    <b>拖入文件，或点击选择</b>
+                    <span>APK 会进入安装流程，其他文件发送到手机发送区</span>
+                    <span className="badge neutral">{transferDeviceSerial ? `目标：${currentDeviceLabel ?? transferDeviceSerial}` : "连接设备后可用"}</span>
+                  </button>
+                  <div className="surface clipboard-surface">
+                    <div className="section-head"><h2>手动剪贴板</h2></div>
                     {incomingClipboard && (
                       <div className="alert alert-info" role="status">
                         <div className="alert-text">
@@ -5933,16 +6345,16 @@ function App() {
                           <p className="clipboard-preview">{incomingClipboard}</p>
                         </div>
                         <div className="alert-actions">
-                          <button type="button" className="btn btn-primary" onClick={() => void acceptIncomingClipboard()}>复制到本机</button>
-                          <button type="button" className="btn btn-secondary" onClick={() => setIncomingClipboard(null)}>忽略</button>
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => void acceptIncomingClipboard()}>复制到本机</button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIncomingClipboard(null)}>忽略</button>
                         </div>
                       </div>
                     )}
-                    <p className="setting-note">仅在点击按钮时读写，不后台监听、不上传。文字在本机与已配对手机之间直传，不进日志。</p>
-                    <button type="button" className="btn btn-secondary" aria-label="发送本机剪贴板到手机" onClick={() => void sendClipboardToPhone()}>发送本机剪贴板</button>
+                    <p className="small muted transfer-clip-note">仅在点击按钮时读写，不后台监听。</p>
+                    <p className="small muted transfer-clip-note">文字在本机与已配对手机之间直传，不进日志。</p>
+                    <button type="button" className="btn btn-sm" disabled={!transferDeviceSerial} aria-label="发送本机剪贴板到手机" onClick={() => void sendClipboardToPhone()}>发送本机剪贴板</button>
                     {clipboardNotice && <p className="hint" role="status">{clipboardNotice}</p>}
                   </div>
-                </section>
                 </aside>
               </div>
             ),
@@ -5966,7 +6378,6 @@ function App() {
         // 面包屑：相对根的路径段（`/storage/emulated/0` 之上不展示）。
         const rel = fmPath === PHONE_FM_ROOT ? "" : fmPath.slice(PHONE_FM_ROOT.length).replace(/^\/+/, "");
         const crumbs = rel ? rel.split("/") : [];
-        const crumbPath = (index: number) => `${PHONE_FM_ROOT}/${crumbs.slice(0, index + 1).join("/")}`;
         const fmSize = (entry: PhoneDirEntry) => {
           if (entry.kind === "dir") return "—";
           if (entry.size < 1024) return `${entry.size} 字节`;
@@ -5985,64 +6396,31 @@ function App() {
           {
             kind: "custom",
             children: (
-              <WorkspacePanel
-                title="手机存储"
-                hint="浏览公共目录，上传、下载、新建、重命名或删除文件；受 Android 保护的目录无法访问。"
-                actions={<>{fmEntries !== null && <span className="badge neutral">{visible.length} 项</span>}<button type="button" className="btn btn-primary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmUpload(transferDeviceSerial)}>上传到当前目录</button></>}
-              >
-                  {/* 面包屑：根目录常显，路径段逐级可点回退。 */}
-                  <div className="fm-pathbar" role="navigation" aria-label="当前目录">
-                    <button type="button" className="btn-ghost" disabled={!canFm || fmPath === PHONE_FM_ROOT} onClick={() => transferDeviceSerial && void fmGoRoot(transferDeviceSerial)}>
-                      根目录
+              <>
+                {/* X10-209：对齐原型 filemanPage 单行 filter-bar——面包屑 surface + 搜索框。 */}
+                <div className="filter-bar">
+                  <div className="row surface fm-crumb-bar" role="navigation" aria-label="当前目录" title={fmPath}>
+                    {/* 原型为裸 17px svg（非 28px file-icon 底盒），NavIcon 尺寸正好一致。 */}
+                    <NavIcon d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                    {/* 原型面包屑只有根入口可点，其后是 muted 当前目录名纯文本（state.path）。 */}
+                    <button type="button" className="text-btn" disabled={!canFm} onClick={() => transferDeviceSerial && void fmGoRoot(transferDeviceSerial)}>
+                      内部存储
                     </button>
-                    {crumbs.map((crumb, index) => (
-                      <span className="fm-crumb" key={crumbPath(index)}>
-                        <span className="fm-crumb-sep">/</span>
-                        <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void loadFmDir(transferDeviceSerial, crumbPath(index))}>
-                          {crumb}
-                        </button>
-                      </span>
-                    ))}
+                    <span className="fm-crumb-sep muted">/</span>
+                    <span className="muted">{crumbs.length ? crumbs[crumbs.length - 1] : "内部存储"}</span>
                   </div>
-                  {/* 工具栏：上传 / 新建文件夹 / 向上 / 刷新。 */}
-                  <div className="fm-toolbar">
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmMkdir(transferDeviceSerial)}>
-                      新建文件夹
-                    </button>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmGoUp(transferDeviceSerial)}>
-                      上一级
-                    </button>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void loadFmDir(transferDeviceSerial, fmPath)}>
-                      刷新
-                    </button>
-                    <span className="spacer" />
-                    <div className="fm-view-seg" role="group" aria-label="视图切换">
-                      <button
-                        type="button"
-                        className={`fm-view-btn${fmView === "list" ? " active" : ""}`}
-                        onClick={() => changeFmView("list")}
-                        aria-pressed={fmView === "list"}
-                      >
-                        列表
-                      </button>
-                      <button
-                        type="button"
-                        className={`fm-view-btn${fmView === "grid" ? " active" : ""}`}
-                        onClick={() => changeFmView("grid")}
-                        aria-pressed={fmView === "grid"}
-                      >
-                        宫格
-                      </button>
-                    </div>
+                  <span className="spacer" />
+                  <label className="search-field">
+                    <NavIcon d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-4.35-4.35" />
                     <input
-                      className="fm-search"
                       type="search"
-                      placeholder="筛选当前目录…"
+                      placeholder="搜索当前目录"
                       value={fmSearch}
                       onChange={(event) => setFmSearch(event.target.value)}
-                      aria-label="筛选当前目录"
+                      aria-label="搜索当前目录"
                     />
-                  </div>
+                  </label>
+                </div>
                   {!transferDeviceSerial ? (
                     <div className="empty state-empty"><span className="empty-icon" aria-hidden="true">▤</span><h3>连接手机后浏览文件</h3><p>连接设备并授权后，这里会显示手机公共存储；不需要开启镜像会话。</p><button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("connect")}>打开连接与授权</button></div>
                   ) : fmEntries === null ? (
@@ -6093,10 +6471,10 @@ function App() {
                       })}
                     </div>
                   ) : (
-                    <div className="table-wrap" role="region" aria-label="手机存储目录" tabIndex={0}>
+                    <div className="table-wrap fm-table-wrap" role="region" aria-label="手机存储目录" tabIndex={0}>
                       <table className="table">
                         <thead>
-                          <tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th><th data-col="ops">操作</th></tr>
+                          <tr><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr>
                         </thead>
                         <tbody>
                           {visible.map((entry) => {
@@ -6104,36 +6482,43 @@ function App() {
                             const busy = fmBusyEntry === entry.name;
                             return (
                               <tr key={entry.name}>
-                                <td className="cell-main">
+                                <td>
                                   <button
                                     type="button"
                                     className="fm-name"
                                     disabled={busy}
                                     onClick={() => transferDeviceSerial && void fmOpenEntry(transferDeviceSerial, entry)}
+                                    title={entry.name}
                                   >
-                                    <span className={`fm-kind${isDir ? " dir" : ""}`} aria-hidden="true">{isDir ? "▸" : "▤"}</span>
-                                    {entry.name}
+                                    <span className="file-icon" aria-hidden="true">
+                                      {/* 图标 path 逐项对齐原型 icon map：folder / fileman。 */}
+                                      <NavIcon d={isDir
+                                        ? "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"
+                                        : "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"}
+                                      />
+                                    </span>
+                                    <span className="truncate">{entry.name}</span>
                                   </button>
                                 </td>
-                                <td>{isDir ? <span className="badge neutral">文件夹</span> : <span className="badge ok">文件</span>}</td>
-                                <td>{fmSize(entry)}</td>
+                                {/* 原型大小/时间列为裸文本（继承 table 11.5px），不用 cell-sub 包裹。 */}
+                                <td>{isDir ? "文件夹" : fmSize(entry)}</td>
                                 <td>{fmTime(entry)}</td>
-                                <td data-col="ops">
-                                  <span className="assistant-row-actions">
+                                <td>
+                                  <div className="ops">
                                     {busy ? (
                                       <span className="hint">处理中…</span>
                                     ) : (
                                       <>
                                         {isDir ? (
-                                          <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmOpenEntry(transferDeviceSerial, entry)}>打开</button>
+                                          <button type="button" className="btn btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmOpenEntry(transferDeviceSerial, entry)}>打开</button>
                                         ) : (
-                                          <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmDownload(transferDeviceSerial, entry)}>下载</button>
+                                          <button type="button" className="btn btn-sm" disabled={!canFm} onClick={() => transferDeviceSerial && void fmDownload(transferDeviceSerial, entry)}>下载</button>
                                         )}
-                                        <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmRename(transferDeviceSerial, entry)}>重命名</button>
-                                        <button type="button" className="btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmDelete(transferDeviceSerial, entry)}>删除</button>
+                                        <button type="button" className="btn btn-sm btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmRename(transferDeviceSerial, entry)}>重命名</button>
+                                        <button type="button" className="btn btn-sm btn-ghost danger" disabled={!canFm} onClick={() => transferDeviceSerial && void fmDelete(transferDeviceSerial, entry)}>删除</button>
                                       </>
                                     )}
-                                  </span>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -6142,12 +6527,37 @@ function App() {
                       </table>
                     </div>
                   )}
-                <div className="workspace-panel-footer">
-                  <span className="mono" title={fmPath}>{fmEntries !== null ? fmPath : "尚未读取路径"}</span>
+                {/* X10-209：原型 filemanPage 底部公共目录说明（逐字文案）。 */}
+                <p className="small muted fm-foot-note">仅可访问 Android 允许的公共目录；系统目录和其他应用私有数据不会被读取。</p>
+                {/* X10 扩展归位（原型无此工具行）：新建文件夹 / 上一级 / 列表·宫格切换，真实能力不删除。 */}
+                <div className="fm-ext-row">
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={!canFm} onClick={() => transferDeviceSerial && void fmMkdir(transferDeviceSerial)}>
+                    新建文件夹
+                  </button>
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={!canFm || fmPath === PHONE_FM_ROOT} onClick={() => transferDeviceSerial && void fmGoUp(transferDeviceSerial)}>
+                    上一级
+                  </button>
                   <span className="spacer" />
-                  <span>Android/data、Android/obb 与应用私有目录受系统保护。</span>
+                  <div className="fm-view-seg" role="group" aria-label="视图切换">
+                    <button
+                      type="button"
+                      className={`fm-view-btn${fmView === "list" ? " active" : ""}`}
+                      onClick={() => changeFmView("list")}
+                      aria-pressed={fmView === "list"}
+                    >
+                      列表
+                    </button>
+                    <button
+                      type="button"
+                      className={`fm-view-btn${fmView === "grid" ? " active" : ""}`}
+                      onClick={() => changeFmView("grid")}
+                      aria-pressed={fmView === "grid"}
+                    >
+                      宫格
+                    </button>
+                  </div>
                 </div>
-              </WorkspacePanel>
+              </>
             ),
           },
           {
@@ -6157,58 +6567,122 @@ function App() {
         ];
       }
       case "shot":
+        // X10-210：对齐原型 capturePage('screen')——section-head + gallery-grid 网格。
+        // screenshot 仅持有本次运行最新一张（无历史列表、无时间戳），不伪造原型的 4 条示例。
         return [
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">                  <h3 className="card-title">最近截图</h3>
-                  {screenshot && <span className="badge neutral">{formatBytes(screenshot.bytes)}</span>}
-                  <span className="spacer" />
+              <>
+                <div className="section-head">
+                  <h2>本机截图</h2>
+                  <span className="muted small">{screenshot ? "1 个文件" : "0 个文件"}</span>
+                  <div className="actions">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void revealCapture()} disabled={!screenshot}>打开文件夹</button>
+                  </div>
                 </div>
                 {screenshot ? (
-                  <div className="card-body">
-                    <div className="thumb-strip">
-                      <div className="thumb" role="button" tabIndex={0} title={screenshot.path}>
-                        <span>{screenshot.file_name}</span>
-                        <button type="button" className="icon-btn" aria-label="删除这张截图" onClick={() => void undoCapture()} disabled={screenshotBusy}>×</button>
-                      </div>
-                    </div>
-                    <p className="screenshot-path">{screenshot.path}</p>
+                  <div className="gallery-grid" aria-label="截图文件">
+                    <button
+                      type="button"
+                      className="gallery-item"
+                      onClick={() => void revealCapture()}
+                      aria-label={`在文件夹中显示 ${screenshot.file_name}`}
+                      title={screenshot.path}
+                    >
+                      <span className="gallery-art one" aria-hidden="true" />
+                      <span className="gallery-meta">
+                        <span className="truncate">{screenshot.file_name}</span>
+                        <span>{formatBytes(screenshot.bytes)}</span>
+                      </span>
+                    </button>
                   </div>
                 ) : (
-                  <div className="empty hint">
-                    <p>{screenshotError ?? "本机还没有新截图；点「立即截图」获取第一张。"}</p>
+                  <div className="empty state-empty capture-empty">
+                    <span className="empty-icon" aria-hidden="true"><NavIcon d="M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" /></span>
+                    <h3>还没有截图文件</h3>
+                    <p>连接并授权手机后，点页头「立即截图」保存第一张；截图保存在本机图片文件夹，不上传云端。</p>
                   </div>
                 )}
-                <div className="card-foot">
-                  <button type="button" className="btn btn-primary" onClick={() => readyDevice ? void captureScreen(readyDevice.serial) : openView("connect")} disabled={screenshotBusy}>立即截图</button>
-                  <button type="button" className="btn btn-secondary" onClick={() => void revealCapture()} disabled={!screenshot}>在文件夹中显示</button>
-                </div>
-              </section>
+                {screenshotError && <p className="field-error" role="alert">{screenshotError}</p>}
+                {/* 功能扩展（A1-04 撤销）：删除本次最新截图。原型无此入口，收进网格下方扩展行。 */}
+                {screenshot && (
+                  <div className="capture-ext-row">
+                    <button type="button" className="btn btn-danger btn-sm" aria-label="删除这张截图" onClick={() => void undoCapture()} disabled={screenshotBusy}>{screenshotBusy ? "处理中…" : "删除截图"}</button>
+                    <span className="spacer" />
+                    <span className="small muted">删除只影响本次最新截图，不清理历史文件。</span>
+                  </div>
+                )}
+                <p className="small muted capture-foot-note">缩略图为抽象占位，不是手机画面；本页只列本次运行最新一张，历史截图保存在本机图片文件夹。</p>
+              </>
             ),
           },
-          // X10-159：静态说明移入帮助中心知识库（kb-shot）。
         ];
       case "record":
+        // X10-211：对齐原型 capturePage('record')——录制中 danger notice + section-head + gallery-grid。
+        // Recording 仅持本次运行最新一段（无时长/大小字段），不伪造原型写死的时长与 2 条示例。
         return [
-          // X10-159：静态说明移入帮助中心知识库（kb-record-pro）。
           ...(recording?.active ? [{
             kind: "custom" as const,
             children: (
-              <section className="card">
-                <div className="card-body" style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <span className="dot busy" aria-hidden="true" />
-                  <strong style={{ fontSize: 20 }}>{recording.file_name}</strong>
-                  <span className="hint">正在录制到本机</span>
-                </div>
-              </section>
+              <div className="notice danger" role="status">
+                <i className="dot danger" aria-hidden="true" />
+                <b>正在录制</b>
+                <span className="mono">{appSettings.recording_dir ?? "本机视频 / MirrorDock"}</span>
+                <span className="spacer" />
+                <button type="button" className="btn btn-danger btn-sm" onClick={() => void toggleRecording()} disabled={recordingBusy}>{recordingBusy ? "处理中…" : "停止"}</button>
+              </div>
             ),
           }] : []),
-          { kind: "kv", title: "录像参数", tone: 5, items: [["状态", recording?.active ? `正在录制：${recording.file_name}` : recording ? "已结束" : "未开始"], ["文件", recording?.file_name ?? "—"], ["保存位置", appSettings.recording_dir ?? "本机视频 / MirrorDock"], ["授权", "手动启停，不重启镜像"]] },
-          { kind: "actions", actions: [{ label: "开始录制", primary: true, onClick: () => void toggleRecording(), disabled: recordingBusy }, { label: "结束录制", onClick: () => void toggleRecording(), disabled: recordingBusy || !recording?.active }, { label: "在文件夹中显示", onClick: () => void revealRecording(), disabled: !recording }, { label: "转为 GIF", onClick: () => void convertRecordingToGif(), disabled: gifBusy || !recording || recording.active }] },
+          {
+            kind: "custom" as const,
+            children: (
+              <>
+                <div className="section-head">
+                  <h2>录制文件</h2>
+                  <span className="muted small">{recording ? "1 个文件" : "0 个文件"}</span>
+                  <div className="actions">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void revealRecording()} disabled={!recording}>打开文件夹</button>
+                  </div>
+                </div>
+                {recording ? (
+                  <div className="gallery-grid" aria-label="录像文件">
+                    <button
+                      type="button"
+                      className="gallery-item"
+                      onClick={() => void revealRecording()}
+                      aria-label={`在文件夹中显示 ${recording.file_name}`}
+                      title={recording.path}
+                    >
+                      <span className="gallery-art one" aria-hidden="true" />
+                      <span className="video-mark">MP4</span>
+                      <span className="gallery-meta">
+                        <span className="truncate">{recording.file_name}</span>
+                        <span>{recording.active ? "正在写入…" : "已结束"}</span>
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="empty state-empty capture-empty">
+                    <span className="empty-icon" aria-hidden="true"><NavIcon d="M5 7h14v10H5zM9 10l5 2.5-5 2.5z" /></span>
+                    <h3>还没有录像文件</h3>
+                    <p>点页头「开始录制」手动开始，再次点「结束录制」完成并校验文件；录像保存在本机视频文件夹。免费版需先激活 Pro。</p>
+                  </div>
+                )}
+                {/* 功能扩展（X10-170 GIF 转换 / A1-04 撤销删除）：原型无此入口，收进网格下方扩展行。 */}
+                {recording && (
+                  <div className="capture-ext-row">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void convertRecordingToGif()} disabled={gifBusy || recording.active}>{gifBusy ? "转换中…" : "转为 GIF"}</button>
+                    <button type="button" className="btn btn-danger btn-sm" onClick={() => void removeRecording()} disabled={recordingBusy || recording.active}>删除录像</button>
+                    <span className="spacer" />
+                    <span className="small muted">删除只影响本次最新录像，不清理历史文件。</span>
+                  </div>
+                )}
+                <p className="small muted capture-foot-note">缩略图为抽象占位，不是手机画面；本页只列本次运行最新一段，历史录像保存在本机视频文件夹。</p>
+              </>
+            ),
+          },
           ...(gifResult ? [{ kind: "note" as const, text: `已生成 GIF：${gifResult.file_name}（${formatBytes(gifResult.bytes)}）` }] : []),
-          // X10-159：静态说明移入帮助中心知识库（kb-record），此处只保留动态错误。
           ...(recordingError ? [{ kind: "note" as const, text: recordingError, kind_of_alert: "warn" as const }] : []),
         ];
       case "album":
@@ -6367,48 +6841,143 @@ function App() {
             ? [{ kind: "note" as const, text: [galleryError, galleryMessage].filter(Boolean).join(" ") }]
             : []),
         ];
-      case "install":
+      case "install": {
+        // X10-212：对齐原型 installPage——裸 dropzone + section-head + 五列表（安装包/大小/进度/状态/操作）+ 底部 row。
+        // dialog 只回路径、无 fs 插件 → APK 大小不可得，大小列统一「—」；install_apk_to_device 无进度回调，
+        // 进度条按真实状态映射（pending 0% / installing 不定态滑动 / done·failed 100%），不伪造百分比。
+        const apkQuery = viewFilter.trim().toLowerCase();
+        const visibleBatchApks = batchApks.filter(
+          (item) => !apkQuery
+            || item.name.toLowerCase().includes(apkQuery)
+            || (item.message ?? "").toLowerCase().includes(apkQuery),
+        );
         return [
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head"><h3 className="card-title">选择安装包</h3><span className="spacer" /></div>
-                <div className="card-body">
-                  <button type="button" className="dropzone" disabled={batchBusy} onClick={() => void pickApksBatch()}>
-                    把 APK 拖到这里，或选择 APK（可多选）
-                    <small>每个安装包都在手机上确认，不做静默安装</small>
-                  </button>
-                  <p className="setting-note">安装包逐个经 adb 安装；失败原因来自 adb 的真实输出。单个 APK 也可以直接拖进窗口安装。</p>
+              <>
+                <button
+                  type="button"
+                  className="dropzone install-dropzone"
+                  disabled={batchBusy}
+                  onClick={() => void pickApksBatch()}
+                >
+                  <NavIcon d="M12 3v12m-4-4 4 4 4-4M5 20h14" />
+                  <b>把 APK 拖到这里，或点击选择</b>
+                  <span>支持逐个安装；不会绕过手机系统的安装确认</span>
+                </button>
+                <div className="section-head">
+                  <h2>安装队列</h2>
+                  <span className="muted small">{batchApks.length} 个 APK</span>
                 </div>
-              </section>
+                {batchApks.length === 0 ? (
+                  <div className="empty state-empty install-empty">
+                    <span className="empty-icon" aria-hidden="true"><NavIcon d="M12 3v12m-4-4 4 4 4-4M5 20h14" /></span>
+                    <h3>队列为空</h3>
+                    <p>还没有选择安装包；点上方拖放区或页头「选择 APK」一次挑多个，也可以把 APK 直接拖进窗口入队。</p>
+                  </div>
+                ) : visibleBatchApks.length === 0 ? (
+                  <div className="empty hint install-empty">
+                    <p>
+                      没有匹配「{viewFilter.trim()}」的安装包，
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewFilter("")}>清除筛选</button>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="table-wrap" role="region" aria-label="安装队列" tabIndex={0}>
+                    <table className="table install-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">安装包</th>
+                          <th scope="col">大小</th>
+                          <th scope="col">进度</th>
+                          <th scope="col">状态</th>
+                          <th scope="col" data-col="ops">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleBatchApks.map((item) => {
+                          const rowIndex = batchApks.indexOf(item);
+                          return (
+                            <tr key={item.path}>
+                              <td className="cell-main">
+                                <span className="cell-title">{item.name}</span>
+                                {item.message ? <span className="cell-sub">{item.message}</span> : null}
+                              </td>
+                              <td data-label="大小" className="muted install-size">—</td>
+                              <td data-label="进度">
+                                <div className={`progress${item.status === "installing" ? " indeterminate" : ""}`}>
+                                  <i style={{ width: item.status === "pending" ? "0%" : "100%" }} />
+                                </div>
+                              </td>
+                              <td data-label="状态">
+                                {item.status === "installing" ? (
+                                  <span className="badge warn">安装中…</span>
+                                ) : item.status === "done" ? (
+                                  <span className="badge ok">已安装</span>
+                                ) : item.status === "failed" ? (
+                                  <span className="badge danger">失败</span>
+                                ) : (
+                                  <span className="badge neutral">待安装</span>
+                                )}
+                              </td>
+                              <td data-col="ops">
+                                <div className="ops">
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    disabled={batchBusy}
+                                    onClick={() => removeBatchApk(rowIndex)}
+                                  >
+                                    移除
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <div className="install-foot">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!readyDevice || batchBusy || batchApks.length === 0}
+                    onClick={() => readyDevice && void installBatch(readyDevice.serial)}
+                  >
+                    全部安装
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={!batchBusy}
+                    onClick={() => { batchCancelRef.current = true; }}
+                  >
+                    停止队列
+                  </button>
+                  {/* 功能扩展：原型无「清空队列」，保留真实能力收进底部行并台账标注。 */}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={batchBusy || batchApks.length === 0}
+                    onClick={() => setBatchApks([])}
+                  >
+                    清空队列
+                  </button>
+                  <span className="muted small">安装失败会保留原因，并允许从失败项重试。</span>
+                </div>
+                {apkError ? (
+                  <p className="field-error" role="alert">{apkError}</p>
+                ) : apkMessage ? (
+                  <p className="apply-notice" role="status">{apkMessage}</p>
+                ) : null}
+              </>
             ),
           },
-          {
-            kind: "table",
-            title: batchApks.length > 0 ? `安装包 · ${batchApks.length}` : "安装队列",
-            tone: 4,
-            columns: ["文件", "状态", "结果"],
-            rows: batchApks.map((item) => ({
-              cells: [
-                item.name,
-                item.status === "installing" ? <span className="badge warn">安装中…</span> : item.status === "done" ? <span className="badge ok">已安装</span> : item.status === "failed" ? <span className="badge danger">失败</span> : <span className="badge neutral">待安装</span>,
-                item.message ?? "—",
-              ],
-              filterText: item.name,
-            })),
-            empty: "还没有选择安装包；点上方拖放区一次挑多个。",
-          },
-          {
-            kind: "actions",
-            actions: [
-              { label: "全部安装", primary: true, onClick: () => readyDevice && void installBatch(readyDevice.serial), disabled: batchBusy || batchApks.length === 0 || !readyDevice },
-              { label: "停止", onClick: () => { batchCancelRef.current = true; }, disabled: !batchBusy, danger: true },
-              { label: "清空队列", onClick: () => setBatchApks([]), disabled: batchBusy },
-            ],
-          },
-          { kind: "note", text: apkError ?? apkMessage ?? `目标设备：${currentDeviceLabel ?? "未选择设备"} · 进度：${batchBusy ? "正在逐个安装…" : "空闲"}` },
         ];
+      }
       case "apps": {
         const filteredApps = filteredDeviceApps;
         return [
@@ -6497,10 +7066,9 @@ function App() {
                   </div>
                 )}
                 <div className="card-foot">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => appsTargetSerial && void ensureDeviceApps(appsTargetSerial)} disabled={!appsTargetSerial}>刷新清单</button>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("install")}>安装 APK</button>
                   <span className="spacer" />
-                  <span>应用数据不读取、不上传</span>
+                  <span>仅读取应用名称与包名；不读取应用数据。卸载不可恢复，执行前会再次确认。</span>
                 </div>
               </section>
             ),
@@ -6510,6 +7078,9 @@ function App() {
         ];
       }
       case "notify": {
+        // X10-213：对齐原型 notifyPage——双空态（未连接 / 已连接无通知）+ section.surface
+        // 通知列表（notify-item / notify-app / notify-content）+ 底部 setting-row 保留开关。
+        const notifConnected = pairingStatus?.phase === "connected";
         const visibleNotifications = phoneNotifications.filter((item) => {
           if (notifyFilter === "code") return Boolean(verificationCode(`${item.title} ${item.text}`));
           if (notifyFilter === "reply") return Boolean(item.replyable && item.key);
@@ -6519,108 +7090,121 @@ function App() {
           {
             kind: "custom",
             children: (
-              <WorkspacePanel
-                title="实时通知"
-                hint={phoneNotifications.length ? `本机收到 ${phoneNotifications.length} 条；筛选只影响显示，不会删除手机通知。` : "手机通知会通过已授权的伴侣通道同步到这里。"}
-                actions={<div className="notify-head-actions"><span className="badge neutral">{visibleNotifications.length} / {phoneNotifications.length} 条</span>{phoneNotifications.length > 0 && <button type="button" className="btn btn-secondary btn-sm danger" onClick={() => void clearNotifications()}>清空全部</button>}</div>}
-              >
-                <div className="notify-toolbar">
-                  <div className="assistant-chip-row" role="group" aria-label="通知筛选">
-                    {([["all", "全部"], ["code", "验证码"], ["reply", "可回复"]] as const).map(([key, label]) => <button key={key} type="button" className={`assistant-chip${notifyFilter === key ? " active" : ""}`} aria-pressed={notifyFilter === key} onClick={() => setNotifyFilter(key)}>{label}</button>)}
+              <>
+                {phoneNotifications.length > 0 && (
+                  <div className="assistant-chip-row notify-filter" role="group" aria-label="通知筛选">
+                    {([["all", "全部"], ["code", "验证码"], ["reply", "可回复"]] as const).map(([key, label]) => (
+                      <button key={key} type="button" className={`assistant-chip${notifyFilter === key ? " active" : ""}`} aria-pressed={notifyFilter === key} onClick={() => setNotifyFilter(key)}>{label}</button>
+                    ))}
                   </div>
-                  <span className="spacer" />
-                  <span className="notify-keep-copy">{notifyKeep ? "本机保留已开启 · 最多 50 条" : "默认不保存 · 不上传"}</span>
-                </div>
+                )}
                 {phoneNotifications.length === 0 ? (
-                  <div className="empty state-empty notify-empty">
-                    <span className="empty-icon" aria-hidden="true">◌</span>
-                    <h3>等待手机通知</h3>
-                    <p>这一步必须你在手机上授权：在伴侣 App 打开「通知镜像」并授予「通知使用权」，同时保持手机与电脑的常驻连接在线。电脑端无法代替授权。通知默认只在本窗口临时展示，不保存、不上传。</p>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("connect")}>打开连接与授权</button>
-                  </div>
+                  notifConnected ? (
+                    <div className="empty state-empty notify-empty surface">
+                      <div className="empty-icon" aria-hidden="true"><NavIcon d="M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4" /></div>
+                      <h3>当前没有通知</h3>
+                      <p>新通知到达时会显示在这里。是否保留最近记录由下方选项控制。</p>
+                    </div>
+                  ) : (
+                    <div className="empty state-empty notify-empty surface">
+                      <div className="empty-icon" aria-hidden="true"><NavIcon d="M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4" /></div>
+                      <h3>连接手机并授权通知读取</h3>
+                      <p>Android 只允许通过“通知使用权”读取其他应用通知。请在伴侣 App 中打开通知镜像并授权，电脑端不能代替。</p>
+                      <button type="button" className="btn btn-primary" onClick={() => openView("connect")}>查看连接帮助</button>
+                    </div>
+                  )
                 ) : visibleNotifications.length === 0 ? (
-                  <div className="empty state-empty"><span className="empty-icon" aria-hidden="true">⌕</span><h3>此筛选下没有通知</h3><p>{notifyFilter === "code" ? "当前通知中没有可安全识别的验证码。" : "当前没有支持快捷回复且带有效 key 的通知。"}</p><button type="button" className="btn btn-secondary btn-sm" onClick={() => setNotifyFilter("all")}>查看全部通知</button></div>
-                ) : <div className="notify-list" aria-live="polite">{visibleNotifications.map((item) => {
-                  const code = verificationCode(`${item.title} ${item.text}`);
-                  return (
-                  <div className="notify-row" key={item.key ?? `${item.pkg}-${item.posted}`}>
-                    <span className="tool-ico" aria-hidden="true">{(item.app || item.pkg || "?").slice(0, 1)}</span>
-                    <div className="notify-body">
-                      <b>{item.app || item.pkg}</b>
-                      <p className="notify-text">{item.title}{item.text ? `：${item.text}` : ""}</p>
-                      <div className="notify-inline">
-                        {code && (
-                          <button type="button" className="secondary-button sm" onClick={() => void copyNotificationCode(code)}>
-                            复制验证码
-                          </button>
-                        )}
-                        {item.replyable && item.key && (
-                          <details className="notify-reply-details">
-                            <summary className="btn-ghost">快捷回复</summary>
-                            <div className="notify-reply">
-                              <input
-                                value={notifReplyDrafts[item.key] ?? ""}
-                                placeholder={`回复 ${item.app || item.pkg}…`}
-                                maxLength={500}
-                                disabled={notifReplyBusy === item.key}
-                                onChange={e => setNotifReplyDrafts(prev => ({ ...prev, [item.key as string]: e.target.value }))}
-                                onKeyDown={e => {
-                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                                    void sendNotificationReply({ ...item, key: item.key as string });
-                                  }
-                                }}
-                              />
+                  <div className="empty state-empty notify-empty surface">
+                    <div className="empty-icon" aria-hidden="true"><NavIcon d="M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4" /></div>
+                    <h3>当前筛选没有匹配的通知</h3>
+                    <p>{notifyFilter === "code" ? "当前通知中没有可安全识别的验证码。" : "当前没有支持快捷回复且带有效 key 的通知。"}</p>
+                    <button type="button" className="btn btn-secondary" onClick={() => setNotifyFilter("all")}>查看全部通知</button>
+                  </div>
+                ) : (
+                  <section className="surface notify-surface" aria-live="polite">
+                    {visibleNotifications.map((item) => {
+                      const code = verificationCode(`${item.title} ${item.text}`);
+                      return (
+                        <article className="notify-item" key={item.key ?? `${item.pkg}-${item.posted}`}>
+                          <span className="notify-app" aria-hidden="true">{(item.app || item.pkg || "?").slice(0, 1)}</span>
+                          <div className="notify-content">
+                            <div className="row">
+                              <b>{item.app || item.pkg}</b>
+                              <time>{notificationTime(item.posted)}</time>
+                            </div>
+                            <p><b>{item.title}</b>{item.text ? `：${item.text}` : ""}</p>
+                            <div className="row notify-actions">
+                              {code && (
+                                <button type="button" className="btn btn-sm" onClick={() => void copyNotificationCode(code)}>
+                                  复制验证码
+                                </button>
+                              )}
+                              {item.replyable && item.key && (
+                                <details className="notify-reply-details">
+                                  <summary className="btn btn-sm">快捷回复</summary>
+                                  <div className="notify-reply">
+                                    <input
+                                      value={notifReplyDrafts[item.key] ?? ""}
+                                      placeholder={`回复 ${item.app || item.pkg}…`}
+                                      maxLength={500}
+                                      disabled={notifReplyBusy === item.key}
+                                      onChange={e => setNotifReplyDrafts(prev => ({ ...prev, [item.key as string]: e.target.value }))}
+                                      onKeyDown={e => {
+                                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                          void sendNotificationReply({ ...item, key: item.key as string });
+                                        }
+                                      }}
+                                    />
+                                    <button
+                                      className="btn btn-sm btn-secondary"
+                                      type="button"
+                                      disabled={notifReplyBusy === item.key || !(notifReplyDrafts[item.key] ?? "").trim()}
+                                      onClick={() => void sendNotificationReply({ ...item, key: item.key as string })}
+                                    >
+                                      {notifReplyBusy === item.key ? "发送中…" : "发送"}
+                                    </button>
+                                  </div>
+                                </details>
+                              )}
                               <button
-                                className="btn btn-secondary btn-sm"
                                 type="button"
-                                disabled={notifReplyBusy === item.key || !(notifReplyDrafts[item.key] ?? "").trim()}
-                                onClick={() => void sendNotificationReply({ ...item, key: item.key as string })}
+                                className="btn btn-sm btn-ghost"
+                                disabled={!readySerial || appActionBusy !== null}
+                                onClick={() => void launchDeviceApp(item.pkg)}
                               >
-                                {notifReplyBusy === item.key ? "发送中…" : "发送"}
+                                {appActionBusy === item.pkg ? "打开中…" : "打开应用"}
                               </button>
                             </div>
-                          </details>
-                        )}
-                      </div>
-                      {notifReplyNotice && notifReplyNotice.key === item.key && (
-                        <p className={notifReplyNotice.error ? "capability-pending" : "apply-notice"} role="status">{notifReplyNotice.text}</p>
-                      )}
-                    </div>
-                    <time>{notificationTime(item.posted)}</time>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label="清除此通知并同步到手机"
-                      title="清除并同步到手机"
-                      disabled={!item.key}
-                      onClick={() => item.key && void clearNotifications(item.key)}
-                    >
-                      ×
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={!readySerial || appActionBusy !== null}
-                      onClick={() => void launchDeviceApp(item.pkg)}
-                    >
-                      {appActionBusy === item.pkg ? "打开中…" : "打开"}
-                    </button>
+                            {notifReplyNotice && notifReplyNotice.key === item.key && (
+                              <p className={notifReplyNotice.error ? "capability-pending" : "apply-notice"} role="status">{notifReplyNotice.text}</p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="清除这条通知"
+                            title="清除并同步到手机"
+                            disabled={!item.key}
+                            onClick={() => item.key && void clearNotifications(item.key)}
+                          >
+                            <NavIcon d="M6 6l12 12M18 6 6 18" />
+                          </button>
+                        </article>
+                      );
+                    })}
+                  </section>
+                )}
+                {notifyNotice && <p className="hint notify-notice" role="status">{notifyNotice}</p>}
+                <div className="setting-row notify-setting-row">
+                  <div className="setting-info">
+                    <span className="setting-name">本机保留通知记录</span>
+                    <span className="setting-desc">最多保留 50 条；关闭后重启应用即清空。预览不持久化任何通知内容。</span>
                   </div>
-                  );
-                })}</div>}
-                {notifyNotice && <p className="hint" role="status" style={{ padding: "8px 20px" }}>{notifyNotice}</p>}
-                <div className="notify-privacy-row">
-                  <button
-                    type="button"
-                    className="switch"
-                    role="switch"
-                    aria-checked={notifyKeep}
-                    aria-label="本机保留"
-                    onClick={toggleNotifyKeep}
-                  />
-                  <span><b>本机保留通知记录</b><small>最多 50 条，重启应用后恢复；关闭即清除已存记录。通知内容只保存在本机。</small></span>
+                  <label className="setting-toggle">
+                    <input type="checkbox" aria-label="本机保留通知" checked={notifyKeep} onChange={() => toggleNotifyKeep()} />
+                  </label>
                 </div>
-              </WorkspacePanel>
+              </>
             ),
           },
           // X10-159：静态说明移入帮助中心知识库（kb-notify）。
@@ -6628,29 +7212,63 @@ function App() {
       }
       case "pro":
         return [
-          { kind: "kv", title: "版本与权益", tone: 3, items: [["当前版本", editionLabel(entitlement?.edition)], ["本机校验", "不需要账号"], ["核心功能", "镜像与文件传输保持免费"], ["录像", proEdition ? "已激活" : "专业版功能"]] },
           {
             kind: "custom",
             children: (
-              <section className="card">
-                <div className="card-head">
-                  <h3 className="card-title">激活</h3>
-                  <span className={`badge ${proEdition ? "ok" : "neutral"}`}>{proEdition ? "已激活 · Pro" : "免费版 · 功能正常"}</span>
-                  <span className="spacer" />
-                </div>
-                <div className="card-body">
-                  <div className="detail-row">
-                    <input className="input mono grow" value={licenseInput} onChange={(event) => setLicenseInput(event.target.value)} placeholder="MD1-XXXXXX-XXXXXX-…" aria-label="许可证密钥" />
-                    <button type="button" className="btn btn-primary btn-sm" disabled={licenseBusy || !licenseInput.trim()} onClick={() => void activateLicense()}>{licenseBusy ? "激活中…" : "激活"}</button>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={licenseBusy || !proEdition} onClick={() => void deactivateLicense()}>撤销本机授权</button>
+              <div className="pro-page">
+                <section className="pro-banner" aria-labelledby="pro-banner-title">
+                  <span className="pro-mark">PRO</span>
+                  <div className="pro-banner-copy">
+                    <h2 id="pro-banner-title">为长会话与录制准备</h2>
+                    <p>一次激活，本机离线校验，不需要账号或订阅。</p>
                   </div>
-                  {licenseMessage && <p className="hint" role="status">{licenseMessage}</p>}
-                  {licenseError && <p className="field-error" role="alert">{licenseError}</p>}
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const input = document.querySelector<HTMLInputElement>('[data-view="pro"] input[aria-label="许可证密钥"]');
+                      input?.focus({ preventScroll: true });
+                      input?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+                    }}
+                  >输入激活码</button>
+                </section>
+                <div className="pro-workspace">
+                  <WorkspacePanel title="版本权益" hint="核心设备能力保持免费；Pro 只扩展实际已提供的录制能力。">
+                    <div className="table-wrap" role="region" aria-label="版本权益" tabIndex={0}>
+                      <table className="table pro-benefits-table" aria-label="版本权益对照">
+                        <thead><tr><th scope="col">能力</th><th scope="col">免费版</th><th scope="col">Pro</th></tr></thead>
+                        <tbody>
+                          <tr><td>USB / 无线镜像</td><td data-label="免费版">包含</td><td data-label="Pro">包含</td></tr>
+                          <tr><td>截图与文件传输</td><td data-label="免费版">包含</td><td data-label="Pro">包含</td></tr>
+                          <tr><td>应用管理与通知</td><td data-label="免费版">包含</td><td data-label="Pro">包含</td></tr>
+                          <tr><td>MP4 屏幕录制</td><td data-label="免费版">—</td><td data-label="Pro">包含</td></tr>
+                          <tr><td>定时计划</td><td data-label="免费版">可创建与管理</td><td data-label="Pro">可创建与管理</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </WorkspacePanel>
+                  <section className="card pro-license-card" aria-labelledby="pro-license-title">
+                    <div className="section-head"><h2 id="pro-license-title">本机授权状态</h2></div>
+                    <div className="pro-license-body">
+                      <span className={`badge ${proEdition ? "ok" : "neutral"}`}>{editionLabel(entitlement?.edition)}</span>
+                      <p>{proEdition ? `MP4 录制已可用 · ${expiryText(entitlement?.expires_at)}` : "当前可使用核心镜像、截图、文件、应用与通知功能；授权结果只来自本机校验。"}</p>
+                      <button className="text-button pro-settings-link" type="button" onClick={() => { setSettingsGroup("license"); openView("settings"); }}>前往版本与授权</button>
+                      <form className="pro-activation-form" onSubmit={(event) => { event.preventDefault(); void activateLicense(); }}>
+                        <label htmlFor="pro-license-input">输入激活码</label>
+                        <input id="pro-license-input" className="input mono" value={licenseInput} onChange={(event) => setLicenseInput(event.target.value)} placeholder="MD1-XXXXXX-XXXXXX-…" aria-label="许可证密钥" autoComplete="off" spellCheck={false} />
+                        <div className="pro-activation-actions">
+                          <button type="submit" className="btn btn-primary btn-sm" disabled={licenseBusy || !licenseInput.trim()}>{licenseBusy ? "激活中…" : "激活"}</button>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={licenseBusy || !proEdition} onClick={() => void deactivateLicense()}>撤销本机授权</button>
+                        </div>
+                      </form>
+                      {licenseMessage && <p className="hint" role="status">{licenseMessage}</p>}
+                      {licenseError && <p className="field-error" role="alert">{licenseError}</p>}
+                    </div>
+                  </section>
                 </div>
-              </section>
+              </div>
             ),
           },
-          // X10-159：静态说明移入帮助中心知识库（kb-license）。
         ];
       default:
         return [];
@@ -6890,9 +7508,24 @@ function App() {
           )}
           {(() => {
             const action = viewActionConfig();
-            return action ? (
-              <button className={action.className} type="button" aria-label={`页面操作：${action.label}`} disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
+            if (!action) return null;
+            // 原型两页页头顺序相反：replay 是「次级→主按钮」，fileman 是「主按钮→次级」。
+            // 默认保持次级在前（兼容 replay）；fileman 显式 secondaryFirst:false。
+            const secondaryBtn = action.secondary ? (
+              <button
+                className={action.secondary.size === "md" ? "btn" : "btn btn-sm"}
+                type="button"
+                aria-label={`页面操作：${action.secondary.label}`}
+                onClick={action.secondary.onClick}
+              >
+                {action.secondary.icon ? <NavIcon d={action.secondary.icon} /> : null}
+                {action.secondary.label}
+              </button>
             ) : null;
+            const primaryBtn = (
+              <button className={action.className} type="button" aria-label={`页面操作：${action.label}`} disabled={action.disabled} onClick={action.onClick}>{action.label}</button>
+            );
+            return action.secondaryFirst === false ? (<>{primaryBtn}{secondaryBtn}</>) : (<>{secondaryBtn}{primaryBtn}</>);
           })()}
         </div>
 
@@ -7265,7 +7898,7 @@ function App() {
               <section className="home-tools-panel" aria-label="常用工具">
                 <div className="section-head">
                   <h2>常用工具</h2>
-                  <div className="actions">{!readyDevice && <button className="btn btn-secondary btn-sm" type="button" onClick={() => openView("connect")}>连接设置</button>}</div>
+                  <div className="actions"><button className="btn btn-secondary btn-sm" type="button" onClick={() => openView("connect")}>连接设置</button></div>
                 </div>
                 <div className="tool-list">
                   {HOME_TOOLS.map((tool) => (
@@ -7289,10 +7922,14 @@ function App() {
                     </div>
                   ))}
                 </section>
-                <div className="privacy-line">
-                  <NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" />
-                  <span>无需账号。镜像、音频、剪贴板和文件传输仅在你主动操作时进行；受保护内容可能黑屏，不能绕过系统限制。<button className="text-button" type="button" onClick={() => openView("help")}>查看权限与故障恢复</button></span>
-                </div>
+                <section className="home-safety" aria-label="安全边界">
+                  <div className="section-head"><h2>安全边界</h2></div>
+                  <div className="privacy-line">
+                    <NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" />
+                    <span>无需账号。镜像、音频、剪贴板和文件传输仅在你主动操作时进行；受保护内容可能黑屏，不能绕过系统限制。</span>
+                  </div>
+                  <button className="text-button home-safety-link" type="button" onClick={() => openView("help")}>查看权限与故障恢复</button>
+                </section>
               </aside>
             </div>
 
@@ -7588,174 +8225,267 @@ function App() {
           {/* -- 无线 -------------------------------------------------------- */}
           <section className={`tab-panel ${tab === "wireless" ? "" : "panel-hidden"}`} aria-label="无线">
             {/* X10-148：页标题已在上方页头（连接与授权），这里只保留说明行，去掉重复大标题。 */}
-            <div className="page-head">
-              <p className="intro">同一 Wi-Fi 下连接 Android 11+；推荐扫码配对，全程免输入。</p>
-            </div>
-            <section className="connection-card" aria-live="polite">
-              <div className="card-head wireless-heading">
-                <div className="head-row">
-                  <span className="badge ok">推荐</span>
-                  <span className="head-title">扫码配对</span>
+            {/* X10-203：连接页按 V4 原型 1:1 重构——条件横幅 + 双栏（左：单卡内
+                tabs/单面板；右：当前检测 + 排障入口）。配对/授权/常驻通道逻辑保持不变。 */}
+            {check?.devices.some((device) => device.state === "unauthorized") && (
+              <div className="connect-notice warn" role="status">
+                <span className="connect-notice-icon" aria-hidden="true"><NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" /></span>
+                <div>
+                  <b>手机还没有授权这台电脑</b><br />
+                  请解锁手机，在「允许 USB 调试吗？」中点击允许；若没有弹窗，撤销授权后重新插拔数据线。
+                </div>
+                <div className="connect-notice-action">
+                  <button className="btn btn-secondary btn-sm" type="button" onClick={() => void refreshDevices()}>重新检查</button>
                 </div>
               </div>
-              {!qrOffer ? (
-                <div className="action-row">
-                  <button className="btn btn-primary" type="button" disabled={qrBusy} onClick={() => void beginQrPairing()}>
-                    {qrBusy ? "正在生成…" : "生成配对二维码"}
-                  </button>
+            )}
+            {!isChecking && check !== null && check.devices.length === 0 && (
+              <div className="connect-notice" role="status">
+                <span className="connect-notice-icon" aria-hidden="true"><NavIcon d="M7 8h10v8H7zM10 4v4M14 4v4M9 20h6" /></span>
+                <div>
+                  <b>等待连接手机</b><br />
+                  优先使用支持数据传输的 USB 线，并在手机上开启 USB 调试。
                 </div>
-              ) : (
-                <div className="screenshot-result">
-                  {qrImage && <img src={qrImage} alt="无线调试配对二维码" width={220} height={220} />}
-                  <p className="capability-summary">
-                    {qrProgress ? qrPairingStageCopy[qrProgress.stage] ?? qrProgress.stage : "等待手机扫码"}
-                    {qrProgress?.detail ? ` · ${qrProgress.detail}` : ""}
-                  </p>
-                  <p className="capability-pending">手机路径：设置 → 开发者选项 → 无线调试 → 使用二维码配对设备。二维码一次有效，可随时取消。</p>
-                  <button className="btn btn-secondary" type="button" onClick={() => void stopQrPairing()}>取消</button>
+                <div className="connect-notice-action">
+                  <button className="btn btn-secondary btn-sm" type="button" onClick={() => { setExpandedKbIds(new Set(["kb-safety"])); openView("help"); }}>连接帮助</button>
                 </div>
-              )}
-              {!qrOffer && <p className="hint" style={{ marginTop: 10 }}>手机在「无线调试」里点「使用二维码配对设备」，扫下面的二维码即可，配对与连接自动完成。</p>}
-              {qrError && <p className="capability-pending" role="alert">{qrError}</p>}
-            </section>
-            <section className="connection-card" aria-labelledby="wireless-title">
-              <div className="card-head wireless-heading">
-                <div className="head-row">
-                  <span className="badge neutral">手动方式</span>
-                  <span className="head-title">配对码配对</span>
-                </div>
-                <span className="spacer" aria-hidden="true" />
-                <button className="btn btn-secondary btn-sm" type="button" onClick={() => setWirelessExpanded((value) => !value)}>
-                  {wirelessExpanded ? "收起" : "手动配对"}
-                </button>
               </div>
+            )}
+            <div className="connection-layout">
+              <section className="card connect-methods-card">
+                <div className="section-head"><h2>连接方式</h2></div>
+                <div className="connect-tabs" role="group" aria-label="连接方式">
+                  {([["usb", "USB 连接"], ["wireless", "无线调试"], ["companion", "扫码 / 伴侣配对"]] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={connectMode === mode}
+                      className={`tab${connectMode === mode ? " active" : ""}`}
+                      onClick={() => setConnectMode(mode)}
+                    >{label}</button>
+                  ))}
+                </div>
 
-              {wirelessExpanded && <div className="wireless-content">
-                <p className="hint">扫码不便时，填手机屏幕上的地址和 6 位配对码。配对码不会保存。</p>
-                <ol className="wireless-steps steps">
-                  <li className="step-line">在手机的“开发者选项”中打开“无线调试”，并确认手机和电脑在同一 Wi-Fi。</li>
-                  <li className="step-line">选择“使用配对码配对设备”，填写手机显示的配对地址和 6 位配对码。</li>
-                  <li className="step-line">回到无线调试主页面，填写“IP 地址和端口”中的连接地址；它可能与配对地址不同。</li>
-                </ol>
-                <div className="action-row">
-                  <button className="btn btn-secondary" type="button" disabled={discovering} onClick={() => void discoverWirelessEndpoints()}>
-                    {discovering ? "正在搜索…" : "自动发现地址（mDNS）"}
-                  </button>
-                </div>
-                {discoverMessage && <p className="apply-notice" role="status">{discoverMessage}</p>}
-                <div className="wireless-form">
-                  <label>配对地址<input value={pairEndpoint} onChange={(event) => setPairEndpoint(event.target.value)} placeholder="例如 192.168.1.20:37123" autoComplete="off" /></label>
-                  <label>6 位配对码<input value={pairingCode} onChange={(event) => setPairingCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="不会保存" autoComplete="one-time-code" /></label>
-                  <label>连接地址<input value={connectEndpoint} onChange={(event) => setConnectEndpoint(event.target.value)} placeholder="例如 192.168.1.20:41839" autoComplete="off" /></label>
-                  <button className="btn btn-primary" type="button" onClick={() => void pairAndConnect()} disabled={wirelessBusy}>{wirelessBusy ? "正在连接…" : "配对并连接"}</button>
-                </div>
-                <p className="capability-pending">也可以停在「使用配对码配对设备」页面点「自动发现地址」，地址会自动填入，6 位配对码仍需人工读取。</p>
-              </div>}
-
-              {wirelessMessage && <p className="diagnostic">{wirelessMessage}</p>}
-              {/* X10-154：对齐预览——「本机已保存的无线设备」常显（含空态），不再
-                  只有存在已保存设备时才出现。 */}
-              <div className="trusted-devices" aria-label="本机已保存的无线设备">
-                <strong>本机已保存的无线设备</strong>
-                {trustedDevices.length > 0 ? trustedDevices.map((device) => <div className="trusted-device" key={device.endpoint}>
-                  <code>{device.endpoint}</code>
-                  <span>
-                    <button className="text-button" type="button" disabled={wirelessBusy} onClick={() => void reconnect(device.endpoint)}>重新连接</button>
-                    <button className="text-button danger" type="button" disabled={wirelessBusy} onClick={() => void forgetDevice(device.endpoint)}>忘记</button>
-                  </span>
-                </div>) : (
-                  <p className="capability-pending">完成一次配对后，设备端点会保存在这里。</p>
-                )}
-              </div>
-            </section>
-
-            <section className="connection-card" aria-live="polite">
-              <div className="card-head wireless-heading">
-                <div className="head-row">
-                  <span className="badge warn">伴侣 App（实验）</span>
-                  <span className="head-title">扫码配对</span>
-                </div>
-              </div>
-              <p className="hint">用伴侣 App 扫码，与电脑建立加密助手通道并互相记住身份（桌面端与手机端都保存互信凭据，之后重连无需再扫码）。注意：这条通道与镜像连接相互独立——手机要出现在连接列表里，请用数据线连接，或在上方「无线」区完成配对；已配对过的手机在扫码成功后会自动尝试回连。</p>
-              <div className="action-row">
-                <button className="btn btn-primary" type="button" disabled={pairingBusy} onClick={() => void beginPairing()}>
-                  {pairingBusy && !pairingOffer ? "正在准备…" : pairingOffer ? "重新生成配对" : "开始配对"}
-                </button>
-                <button className="btn btn-secondary" type="button" disabled={pairingBusy || !pairingOffer} onClick={() => void stopPairing()}>
-                  结束配对
-                </button>
-              </div>
-              {/* X10-64：常驻端口只在扫码那一刻交给手机，顺序反了就会走进
-                  「没有可直连的电脑」的死胡同——在扫码入口旁边先说清顺序。 */}
-              {!residentActive && (
-                <p className="capability-pending">提示：想让手机用一键免扫码重连，请先在下方开启「常驻通道」，再让手机扫码——通道端口只在扫码配对时交给手机。</p>
-              )}
-              {pairingOffer && (
-                <div className="screenshot-result">
-                  <p className="capability-summary">
-                    配对状态：{pairingStatus?.phase === "connected" ? "伴侣已连接" : pairingStatus?.phase === "listening" ? "等待伴侣扫码" : "未开始"}
-                    {" · 一次性配对码 "}
-                    <code>{pairingOffer.token}</code>
-                    {pairingStatus?.phase === "connected" && (
-                      <span className="capability-pending">（这是伴侣助手通道；镜像连接请在设备卡片上操作）</span>
+                {connectMode === "usb" && (
+                <div className="connect-option-list">
+                  <div className="connect-option">
+                    <span className="icon-btn connect-option-icon" aria-hidden="true"><NavIcon d="M7 8h10v8H7zM10 4v4M14 4v4M9 20h6" /></span>
+                    <div className="grow">
+                      <h3>1. 用数据线连接手机</h3>
+                      <p>确认线缆支持数据传输。手机上选择“文件传输”通常更稳定；仅充电线无法被检测到。</p>
+                    </div>
+                    <span className="badge neutral">建议优先</span>
+                  </div>
+                  <div className="connect-option">
+                    <span className="icon-btn connect-option-icon" aria-hidden="true"><NavIcon d="M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2" /></span>
+                    <div className="grow">
+                      <h3>2. 开启开发者选项与 USB 调试</h3>
+                      <p>在手机“关于手机”中连续点击版本号，再进入开发者选项开启 USB 调试。不同品牌路径可能不同。</p>
+                      <button type="button" className="text-button" onClick={() => openView("home")}>查看小米 / Redmi / 华为 / OPPO 路径</button>
+                    </div>
+                  </div>
+                  <div className="connect-option">
+                    <span className="icon-btn connect-option-icon" aria-hidden="true"><NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" /></span>
+                    <div className="grow">
+                      <h3>3. 在手机上允许这台电脑</h3>
+                      <p>解锁手机并勾选“始终允许”，然后点击允许。撤销授权后，下次连接会重新询问。</p>
+                    </div>
+                    {check?.devices.some((device) => device.state === "unauthorized") ? (
+                      <span className="badge warn">等待确认</span>
+                    ) : (
+                      <span className={`badge ${readyDevice ? "ok" : "neutral"}`}>{readyDevice ? "已授权" : "未检测"}</span>
                     )}
-                  </p>
-                  {pairingQr
-                    ? <img src={pairingQr} alt="伴侣 App 配对二维码" width={220} height={220} />
-                    : <p className="capability-pending"><span>二维码渲染不可用时，可在伴侣 App 中手动输入上方 16 位配对码与本机地址（</span>{pairingOffer.hosts[0]}:{pairingOffer.port}<span>）。</span></p>}
-                  {pairingStatus && pairingStatus.events.length > 0 && (
-                    <ul className="transfer-file-list">
-                      {pairingStatus.events.slice(-8).reverse().map((event) => (
-                        <li key={event}><span className="transfer-file-name">{event}</span></li>
-                      ))}
-                    </ul>
-                  )}
+                  </div>
                 </div>
-              )}
-              {pairingError && <p className="capability-pending" role="alert">{pairingError}</p>}
-              {pairedDevices.length > 0 && <div className="trusted-devices" aria-label="已配对的伴侣设备">
-                <strong>已配对的伴侣设备</strong>
-                {pairedDevices.map((device) => <div className="trusted-device" key={device.pairing_id}>
-                  <code>{device.model}</code>
-                  <span>
-                    <button className="text-button danger" type="button" onClick={() => void unpairDevice(device.pairing_id)}>移除互信</button>
-                  </span>
-                </div>)}
-                <p className="capability-pending">移除后，该设备再次连接需要重新扫码配对。</p>
-              </div>}
-
-              {/* M4-2 常驻通道：开启后已配对设备在伴侣 App 内一键免扫码直连。 */}
-              <div className="trusted-devices" aria-label="常驻通道">
-                <strong>常驻通道（免扫码重连）</strong>
-                <p className="capability-pending">开启后，已配对的伴侣设备打开 App 里的「连接上次配对的电脑」，即可直接建立互信会话并尝试自动回连镜像通道，无需重新扫码。要注意先后顺序：通道端口是在扫码配对的那一刻交给手机的，电脑只会把端口变化告诉当前连着的手机——所以请先开启常驻通道、再在手机上扫码；如果手机是在关闭状态下配过对，需要在手机上重新扫一次码（电脑这边不用改）。关闭常驻通道后，已配对的手机会如实显示「没有可直连的电脑」。</p>
-                <div className="action-row">
-                  <button className="btn btn-secondary btn-sm" type="button" disabled={residentBusy || residentActive} onClick={() => void startResident()}>
-                    开启常驻通道
-                  </button>
-                  <button className="btn btn-secondary btn-sm" type="button" disabled={residentBusy || !residentActive} onClick={() => void stopResident()}>
-                    关闭常驻通道
-                  </button>
-                </div>
-                {residentActive && <p className="capability-summary"><span>常驻监听中</span>{residentPort && <><span>（端口 </span>{residentPort}<span>）</span></>}<span> · 等待伴侣设备连接。</span></p>}
-                {residentNotice && <p className="capability-summary">{residentNotice}</p>}
-                {residentMessage && <p className="capability-pending" role="alert">{residentMessage}</p>}
-                {residentActive && pairingStatus && pairingStatus.events.length > 0 && (
-                  <ul className="transfer-file-list">
-                    {pairingStatus.events.slice(-8).reverse().map((event) => (
-                      <li key={event}><span className="transfer-file-name">{event}</span></li>
-                    ))}
-                  </ul>
                 )}
-              </div>
-            </section>
 
-            {/* X10-154：对齐预览——USB 连接在「设备中心」完成的收尾引导卡 + 跳转入口。 */}
-            <section className="connection-card">
-              <p className="capability-pending">USB 连接与授权在「设备中心」完成：插上数据线、在手机上允许 USB 调试后，设备卡会出现在设备中心。</p>
-              <div className="action-row" style={{ marginTop: 8 }}>
-                <button className="btn btn-secondary btn-sm" type="button" onClick={() => openView("home")}>打开设备中心</button>
-              </div>
-            </section>
+                {connectMode === "wireless" && (
+                <div className="connect-wireless">
+                  <form className="field connect-field" onSubmit={(event) => { event.preventDefault(); void reconnect(connectEndpoint); }}>
+                    <label htmlFor="connect-endpoint-input">设备地址与端口</label>
+                    <div className="connect-field-row">
+                      <input id="connect-endpoint-input" className="input mono" value={connectEndpoint} onChange={(event) => setConnectEndpoint(event.target.value)} placeholder="例如 192.168.1.28:37123" spellCheck={false} autoComplete="off" />
+                      <button className="btn btn-primary" type="submit" disabled={wirelessBusy}>{wirelessBusy ? "正在连接…" : "连接"}</button>
+                    </div>
+                  </form>
+
+                  <div className="connect-option">
+                    <span className="icon-btn connect-option-icon" aria-hidden="true"><NavIcon d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01" /></span>
+                    <div className="grow">
+                      <h3>使用同一局域网</h3>
+                      <p>电脑和手机必须连接同一个 Wi-Fi。无线调试端口可能在重启或切换网络后变化。</p>
+                      <button className="text-button" type="button" disabled={discovering} onClick={() => void discoverWirelessEndpoints()}>
+                        {discovering ? "正在搜索…" : "自动发现地址（mDNS）"}
+                      </button>
+                      {discoverMessage && <p className="connect-inline-note" role="status">{discoverMessage}</p>}
+                    </div>
+                  </div>
+
+                  <div className="connect-option">
+                    <span className="icon-btn connect-option-icon" aria-hidden="true"><NavIcon d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /></span>
+                    <div className="grow">
+                      <h3>使用配对码配对</h3>
+                      <p>在手机“无线调试”中选择“使用配对码配对设备”，输入配对地址和 6 位配对码。</p>
+                      <div className="connect-pair-row">
+                        <input className="input mono" value={pairEndpoint} onChange={(event) => setPairEndpoint(event.target.value)} placeholder="配对地址 : 端口" autoComplete="off" />
+                        <input className="input mono connect-pair-code" value={pairingCode} onChange={(event) => setPairingCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="6 位配对码" autoComplete="one-time-code" />
+                        <button className="btn btn-secondary" type="button" disabled={wirelessBusy} onClick={() => void pairAndConnect()}>{wirelessBusy ? "正在配对…" : "配对"}</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="connect-option">
+                    <span className="icon-btn connect-option-icon" aria-hidden="true"><NavIcon d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z" /></span>
+                    <div className="grow">
+                      <h3>使用二维码配对</h3>
+                      <p>手机在「无线调试」里点「使用二维码配对设备」，扫码后配对与连接自动完成。二维码一次有效，可随时取消。</p>
+                      {!qrOffer ? (
+                        <div className="action-row">
+                          <button className="btn btn-primary" type="button" disabled={qrBusy} onClick={() => void beginQrPairing()}>
+                            {qrBusy ? "正在生成…" : "生成配对二维码"}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="screenshot-result connect-qr-live">
+                          {qrImage && <img src={qrImage} alt="无线调试配对二维码" width={220} height={220} />}
+                          <p className="capability-summary">
+                            {qrProgress ? qrPairingStageCopy[qrProgress.stage] ?? qrProgress.stage : "等待手机扫码"}
+                            {qrProgress?.detail ? ` · ${qrProgress.detail}` : ""}
+                          </p>
+                          <p className="capability-pending">手机路径：设置 → 开发者选项 → 无线调试 → 使用二维码配对设备。二维码一次有效，可随时取消。</p>
+                          <button className="btn btn-secondary" type="button" onClick={() => void stopQrPairing()}>取消</button>
+                        </div>
+                      )}
+                      {qrError && <p className="capability-pending" role="alert">{qrError}</p>}
+                    </div>
+                  </div>
+
+                  {wirelessMessage && <p className="diagnostic">{wirelessMessage}</p>}
+
+                  {/* X10-154：「本机已保存的无线设备」常显（含空态）。 */}
+                  <div className="trusted-devices connect-saved" aria-label="本机已保存的无线设备">
+                    <strong>本机已保存的无线设备</strong>
+                    {trustedDevices.length > 0 ? trustedDevices.map((device) => <div className="trusted-device" key={device.endpoint}>
+                      <code>{device.endpoint}</code>
+                      <span>
+                        <button className="text-button" type="button" disabled={wirelessBusy} onClick={() => void reconnect(device.endpoint)}>重新连接</button>
+                        <button className="text-button danger" type="button" disabled={wirelessBusy} onClick={() => void forgetDevice(device.endpoint)}>忘记</button>
+                      </span>
+                    </div>) : (
+                      <p className="capability-pending">完成一次配对后，设备端点会保存在这里。</p>
+                    )}
+                  </div>
+                </div>
+                )}
+
+                {connectMode === "companion" && (
+                <div className="connect-companion">
+                  {!pairingOffer ? (
+                    <div className="empty connect-empty">
+                      <div className="empty-icon connect-empty-icon" aria-hidden="true"><NavIcon d="M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2" /></div>
+                      <h3>通过 MirrorDock 伴侣连接</h3>
+                      <p>伴侣 App 用于通知镜像、文件发送与配对辅助。安装和授权都需要你在手机上确认，电脑端不能代替。</p>
+                      <button className="btn btn-primary" type="button" disabled={pairingBusy} onClick={() => void beginPairing()}>
+                        {pairingBusy ? "正在准备…" : "开始配对"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="connect-pair-live">
+                      <div className="action-row">
+                        <button className="btn btn-primary" type="button" disabled={pairingBusy} onClick={() => void beginPairing()}>重新生成配对</button>
+                        <button className="btn btn-secondary" type="button" disabled={pairingBusy} onClick={() => void stopPairing()}>结束配对</button>
+                      </div>
+                      <div className="screenshot-result">
+                        <p className="capability-summary">
+                          配对状态：{pairingStatus?.phase === "connected" ? "伴侣已连接" : pairingStatus?.phase === "listening" ? "等待伴侣扫码" : "未开始"}
+                          {" · 一次性配对码 "}
+                          <code>{pairingOffer.token}</code>
+                          {pairingStatus?.phase === "connected" && (
+                            <span className="capability-pending">（这是伴侣助手通道；镜像连接请在设备卡片上操作）</span>
+                          )}
+                        </p>
+                        {pairingQr
+                          ? <img src={pairingQr} alt="伴侣 App 配对二维码" width={220} height={220} />
+                          : <p className="capability-pending"><span>二维码渲染不可用时，可在伴侣 App 中手动输入上方 16 位配对码与本机地址（</span>{pairingOffer.hosts[0]}:{pairingOffer.port}<span>）。</span></p>}
+                        {pairingStatus && pairingStatus.events.length > 0 && (
+                          <ul className="transfer-file-list">
+                            {pairingStatus.events.slice(-8).reverse().map((event) => (
+                              <li key={event}><span className="transfer-file-name">{event}</span></li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {pairingError && <p className="capability-pending" role="alert">{pairingError}</p>}
+                  <p className="connect-empty-note">用伴侣 App 扫码，与电脑建立加密助手通道并互相记住身份（桌面端与手机端都保存互信凭据，之后重连无需再扫码）。注意：这条通道与镜像连接相互独立——手机要出现在连接列表里，请用数据线连接，或在「无线调试」区完成配对；已配对过的手机在扫码成功后会自动尝试回连。</p>
+                  {/* X10-64：常驻端口只在扫码那一刻交给手机，顺序反了就会走进
+                      「没有可直连的电脑」的死胡同——在扫码入口旁边先说清顺序。 */}
+                  {!residentActive && (
+                    <p className="capability-pending">提示：想让手机用一键免扫码重连，请先在下方开启「常驻通道」，再让手机扫码——通道端口只在扫码配对时交给手机。</p>
+                  )}
+                  {pairedDevices.length > 0 && <div className="trusted-devices" aria-label="已配对的伴侣设备">
+                    <strong>已配对的伴侣设备</strong>
+                    {pairedDevices.map((device) => <div className="trusted-device" key={device.pairing_id}>
+                      <code>{device.model}</code>
+                      <span>
+                        <button className="text-button danger" type="button" onClick={() => void unpairDevice(device.pairing_id)}>移除互信</button>
+                      </span>
+                    </div>)}
+                    <p className="capability-pending">移除后，该设备再次连接需要重新扫码配对。</p>
+                  </div>}
+
+                  {/* M4-2 常驻通道：开启后已配对设备在伴侣 App 内一键免扫码直连。 */}
+                  <div className="trusted-devices connect-resident" aria-label="常驻通道">
+                    <strong>常驻通道（免扫码重连）</strong>
+                    <p className="capability-pending">开启后，已配对的伴侣设备打开 App 里的「连接上次配对的电脑」，即可直接建立互信会话并尝试自动回连镜像通道，无需重新扫码。要注意先后顺序：通道端口是在扫码配对的那一刻交给手机的，电脑只会把端口变化告诉当前连着的手机——所以请先开启常驻通道、再在手机上扫码；如果手机是在关闭状态下配过对，需要在手机上重新扫一次码（电脑这边不用改）。关闭常驻通道后，已配对的手机会如实显示「没有可直连的电脑」。</p>
+                    <div className="action-row">
+                      <button className="btn btn-secondary btn-sm" type="button" disabled={residentBusy || residentActive} onClick={() => void startResident()}>
+                        开启常驻通道
+                      </button>
+                      <button className="btn btn-secondary btn-sm" type="button" disabled={residentBusy || !residentActive} onClick={() => void stopResident()}>
+                        关闭常驻通道
+                      </button>
+                    </div>
+                    {residentActive && <p className="capability-summary"><span>常驻监听中</span>{residentPort && <><span>（端口 </span>{residentPort}<span>）</span></>}<span> · 等待伴侣设备连接。</span></p>}
+                    {residentNotice && <p className="capability-summary">{residentNotice}</p>}
+                    {residentMessage && <p className="capability-pending" role="alert">{residentMessage}</p>}
+                    {residentActive && pairingStatus && pairingStatus.events.length > 0 && (
+                      <ul className="transfer-file-list">
+                        {pairingStatus.events.slice(-8).reverse().map((event) => (
+                          <li key={event}><span className="transfer-file-name">{event}</span></li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+                )}
+
+              </section>
+              <aside className="connect-side">
+                <section className="card connect-side-card">
+                  <h3>当前检测</h3>
+                  <dl className="connect-kv">
+                    <dt>ADB 服务</dt>
+                    <dd><span className={`badge ${check?.adb_available ? "ok" : "warn"}`}>{check?.adb_available ? "正常" : isChecking ? "检查中" : "不可用"}</span></dd>
+                    <dt>镜像引擎</dt>
+                    <dd>{check?.scrcpy_available ? "scrcpy 可用" : "尚未就绪"}</dd>
+                    <dt>当前设备</dt>
+                    <dd>{currentDeviceLabel ?? "—"}</dd>
+                    <dt>连接方式</dt>
+                    <dd>{readyDevice ? preferredChannelLabel(readyDevice) : "USB / 无线自动识别"}</dd>
+                  </dl>
+                </section>
+                <section className="card connect-side-card">
+                  <h3>仍然连不上？</h3>
+                  <p className="connect-side-hint">按“线缆 → USB 调试 → 手机授权 → 驱动 / 网络”的顺序排查，避免重复重装。</p>
+                  <button className="btn btn-secondary connect-help-btn" type="button" onClick={() => { setExpandedKbIds(new Set(["kb-safety"])); openView("help"); }}>
+                    打开连接排障指南
+                    <NavIcon d="M5 12h14M13 6l6 6-6 6" />
+                  </button>
+                </section>
+              </aside>
+            </div>
           </section>
 
           {/* -- 设置 -------------------------------------------------------- */}
@@ -8462,15 +9192,8 @@ function App() {
           )}
           {view === "multi" && (
             <section className="ctx-block">
-              <h3>会话概览</h3>
-              {readyDevice || activeSessionCount > 0 ? (
-                <dl className="ctx-dl">
-                  <div><dt>在线设备</dt><dd>{check?.devices?.filter((device) => device.state === "ready").length ?? 0} 台</dd></div>
-                  <div><dt>进行中会话</dt><dd>{activeSessionCount}</dd></div>
-                </dl>
-              ) : (
-                <p className="ctx-note">未连接设备。</p>
-              )}
+              <h3>多端操作边界</h3>
+              <p className="ctx-note">每台设备使用各自的真实连接与镜像会话。截图按设备序列号命名；「结束全部」只停止本应用启动且仍可追踪的会话，不会操作其他设备上的应用数据。</p>
             </section>
           )}
           {view === "mirror" && (

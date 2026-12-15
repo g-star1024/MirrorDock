@@ -46,6 +46,8 @@ export type ReplayScript = {
   id: string;
   name: string;
   steps: ReplayStep[];
+  /** 最近一次内容变更的 Unix 毫秒（X10-206）；旧本机数据缺省，界面显示「—」。 */
+  updatedAt?: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -320,7 +322,12 @@ function parseReplaysValue(raw: unknown): ReplayScript[] {
         if (parsed && parsed.kind === "swipe") steps.push({ ...parsed, waitMs });
       }
     }
-    scripts.push({ id, name, steps });
+    const rawUpdatedAt = entry.updatedAt;
+    const updatedAt =
+      typeof rawUpdatedAt === "number" && Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0
+        ? Math.floor(rawUpdatedAt)
+        : undefined;
+    scripts.push({ id, name, steps, ...(updatedAt ? { updatedAt } : {}) });
   }
   return scripts;
 }
@@ -377,6 +384,8 @@ export type RecordPlan = {
   /** 1..=240 分钟。 */
   durationMin: number;
   enabled: boolean;
+  /** 网络限制（X10-207）：wifi=仅 Wi-Fi 触发，any=不限制；旧本机数据缺省按不限制展示。 */
+  network?: "wifi" | "any";
 };
 
 export const RECORD_PLANS_STORAGE_KEY = "mirrordock.recordPlans";
@@ -406,7 +415,8 @@ export function parseRecordPlans(value: unknown): RecordPlan[] {
     if (!id || !name || !isValidPlanTime(entry.time)) continue;
     if (!isValidRecordPlanDuration(entry.durationMin)) continue;
     if (typeof entry.enabled !== "boolean") continue;
-    plans.push({ id, name, time: entry.time, durationMin: entry.durationMin, enabled: entry.enabled });
+    const network = entry.network === "wifi" || entry.network === "any" ? entry.network : undefined;
+    plans.push({ id, name, time: entry.time, durationMin: entry.durationMin, enabled: entry.enabled, ...(network ? { network } : {}) });
   }
   return plans;
 }
