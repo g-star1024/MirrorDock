@@ -25,17 +25,36 @@ object Outbox {
 
     data class Result(val sent: Int, val skipped: Int, val message: String)
 
+    /** 单个文件的真实复制结果；传输记录按它逐条落库。 */
+    data class ItemResult(
+        val uri: Uri,
+        val name: String,
+        val size: Long,
+        val success: Boolean,
+        val message: String,
+    )
+
     /** 发送：`uris` 来自 ACTION_OPEN_DOCUMENT（可多选）。 */
     fun send(context: Context, uris: List<Uri>): Result {
-        var sent = 0
-        var skipped = 0
-        val failedNames = mutableListOf<String>()
-        for (uri in uris) {
-            val name = queryDisplayName(context, uri)
-            if (name == null) {
-                skipped++
-                continue
-            }
+        val items = sendDetailed(context, uris)
+        val sent = items.count { it.success }
+        val failed = items.size - sent
+        val failedNames = items.filterNot { it.success }.map { it.name }
+        val message = when {
+            sent > 0 && failed == 0 -> "已把 $sent 个文件放入发送区，在电脑端「工具」页点刷新即可取回。"
+            sent > 0 -> "已发送 $sent 个文件；$failed 个失败（${failedNames.joinToString()}）。"
+            else -> "没有文件被发送。若持续失败，请在文件卡里先授权文件访问再试。"
+        }
+        return Result(sent, failed, message)
+    }
+
+    /** 逐文件复制并保留真实失败原因，供「传输记录 / 重试」使用。 */
+    fun sendDetailed(context: Context, uris: List<Uri>): List<ItemResult> = uris.map { uri ->
+        val name = queryDisplayName(context, uri)
+        if (name == null) {
+            ItemResult(uri, "未知文件", 0L, false, "无法读取文件名，请重新选择")
+        } else {
+            val size = querySize(context, uri)
             val ok = if (ReceivedFiles.hasAllFilesAccess()) {
                 writeDirectly(context, uri, name)
             } else if (Build.VERSION.SDK_INT >= 29) {
@@ -44,18 +63,23 @@ object Outbox {
                 android.util.Log.w(TAG, "无法写入 $name：无所有文件访问且 API<29")
                 false
             }
-            if (ok) sent++ else {
-                skipped++
-                failedNames += name
-            }
+            ItemResult(
+                uri = uri,
+                name = name,
+                size = size,
+                success = ok,
+                message = if (ok) "已放入下载/MirrorDock，等待电脑端刷新取回"
+                else "复制失败：无法写入发送区，请检查文件访问权限后重试",
+            )
         }
-        val message = when {
-            sent > 0 && skipped == 0 -> "已把 $sent 个文件放入发送区，在电脑端「工具」页点刷新即可取回。"
-            sent > 0 -> "已发送 $sent 个文件；${skipped} 个失败（${failedNames.joinToString()}）。"
-            else -> "没有文件被发送。若持续失败，请在文件卡里先授权文件访问再试。"
-        }
-        return Result(sent, skipped, message)
     }
+
+    private fun querySize(context: Context, uri: Uri): Long =
+        runCatching {
+            context.contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null,
+            )?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L } ?: 0L
+        }.getOrDefault(0L)
 
     private fun queryDisplayName(context: Context, uri: Uri): String? =
         runCatching {

@@ -1,15 +1,16 @@
-# MirrorDock 伴侣 App（POC，C4-01 / C4-02）
+# MirrorDock 伴侣 App
 
-Kotlin Android 应用，验证「桌面 ↔ 手机」不经 adb 的同网加密会话与 MediaProjection 捕获能力。
+Kotlin 原生 Android 应用（经典 View，minSdk 26 / targetSdk 34），提供与桌面端的同网加密助手通道、通知镜像、文件互取与屏幕捕获能力。界面从 0.4.0 起采用 Aurora v2 设计：设备 / 文件 / 动态 / 设置四 Tab。
 
-## 已实现（POC 范围，如实记录）
+## 功能边界（与实现一致）
 
-- **扫码配对（C4-01）**：CameraX + zxing 离线解码桌面端二维码；无相机可手动输入配对信息。
-- **加密会话**：TLS 1.3（平台 SSLSocket），信任锚仅为二维码携带的服务器 SPKI SHA-256
-  指纹（出带校验，防同网中间人）；配对码一次性、只经加密通道发送。
-- **捕获 POC（C4-02）**：MediaProjection 同意/撤销状态机（NotRequested→Pending→Granted/Denied→Revoked）、
-  mediaProjection 前台服务、ImageReader 帧计数 + 首帧 JPEG 样本上行、音频播放捕获能力探测（API 29+）。
-- **POC 边界**：不做持续视频上行；统计消息在伴侣未连接时只进日志不发送。
+- **配对与连接**：扫码或手动配对；TLS + 服务器 SPKI 指纹校验；本机保存多台电脑互信凭据，常驻通道支持心跳与退避重连。
+- **设备首页**：未配对 / 离线 / 连接中 / 已连接 / 重连中 / 失败六态与对应恢复动作；快捷发文件、通知入口、屏幕捕获、剪贴板；权限体检；多电脑切换、重命名、分组与解除互信。
+- **文件**：列出并打开 `下载/MirrorDock` 中的电脑推送文件，支持搜索、类型筛选、排序与日期分组；APK 安装仍需系统安装确认。
+- **发送记录**：用户选择的文件会复制到 `下载/MirrorDock` 供电脑端刷新自取。记录的是「已复制到发送区 / 复制失败」，**不是网络传输进度，也不代表电脑已接收**；失败可在原 URI 授权仍有效时重试。
+- **动态**：本机连接、配对、文件结果与授权变化的事件时间线；最多 200 条，可一键清空。不记录通知正文、剪贴板、配对码或屏幕帧。
+- **通知镜像**：默认关闭；需系统「通知使用权」，可随时在应用内或系统设置撤回；离线通知不排队、不补发。
+- **隐私**：屏幕捕获每次都需系统弹窗确认；崩溃摘要只存本机，连接后由用户决定是否上报；不经过第三方云服务。
 
 ## 构建
 
@@ -17,15 +18,20 @@ Kotlin Android 应用，验证「桌面 ↔ 手机」不经 adb 的同网加密�
 
 ```bash
 cd companion
-gradle :app:assembleDebug   # 产物 app/build/outputs/apk/debug/app-debug.apk
+gradle :app:assembleDebug
+# 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-CI：`.github/workflows/companion.yml` 在 push 到 main 时构建 debug APK 并上传 artifact。
+CI 固定使用 debug 构建类型，并在配置了 `COMPANION_KEYSTORE_BASE64` / `COMPANION_STORE_PASSWORD` 时注入与历史版本相同的签名密钥，保证覆盖安装。
 
-## 与桌面端的协议（MDP1，POC）
+## CI 与独立发版
 
-- 二维码载荷：`MDP1|主机1,主机2|端口|一次性配对码|服务器SPKI SHA-256(hex)`
-- 握手：TLS 建立后客户端首行发 `MDP1 <配对码>`，服务端回
-  `{"type":"welcome","protocol":"MDP1"}` 或 `{"type":"rejected"}`。
-- 后续为 JSON 行事件：`device_hello` / `capture_stats` / `bye`。
-- 屏幕帧不落盘、不入日志（与桌面端同一铁律）；服务端只回传统计。
+- 推送到 `main` 且改动 `companion/**`：`.github/workflows/companion.yml` 构建并上传 APK artifact。
+- 伴侣端正式发版使用独立 tag：
+
+```bash
+git tag companion-v0.4.0
+git push origin companion-v0.4.0
+```
+
+`.github/workflows/companion-release.yml` 会校验 tag 与 `versionName` 一致，构建、计算 SHA-256，并发布名为 `MirrorDock-companion-<版本>.apk` 的 GitHub Pre-release。`companion-v*` **不会**触发桌面端 `v*` 的四平台打包与自动更新通道。

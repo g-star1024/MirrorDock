@@ -11,6 +11,9 @@ android {
         applicationId = "com.mirrordock.companion"
         minSdk = 26
         targetSdk = 34
+        // 0.4.0 = Aurora v2 四 Tab 重做：设备/文件/动态/设置；连接六态恢复、
+        //        快捷操作与权限体检、事件中心、文件搜索/筛选/排序/日期分组、
+        //        真实发送结果与失败重试、浅/深主题。协议与隐私边界不变。
         // 0.3.2 = X10-78 修两处真机可见的布局错乱：
         //        ①「端到端加密」与延迟/时长同处横向 wrap_content 行，被状态文案
         //          挤到折行（「端到端加」/「密」两行）→ 改为独占一行；
@@ -25,8 +28,8 @@ android {
         //        + 桌面 pinned shortcut（协议对旧版桌面端双向兼容）。
         // 0.2.5 = X10-69 快捷回复（notification_reply 下行 + RemoteInput 填充）。
         // 0.2.4 = X10-66 通知镜像一期 + X10-64B 默认端口回退；0.2.3 = 常驻会话保活修复。
-        versionCode = 19
-        versionName = "0.3.2"
+        versionCode = 20
+        versionName = "0.4.0"
     }
 
     // 固定签名（X10-21）：CI 从 GitHub Secrets 注入密钥库与口令，保证跨版本

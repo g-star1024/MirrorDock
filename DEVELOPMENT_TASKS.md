@@ -2278,3 +2278,14 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **替换与核验**：osascript 优雅退出 0.4.63（pid 8671，未触发 pkill 兜底，adb fork-server 守护保留）；旧版备份到 `~/Documents/ChatGPT/MirrorDock-app-backups/MirrorDock-0.4.63.app`（与 0.4.60–0.4.62 备份并列，回滚路径可用）；hdiutil 只读挂载后 `cp -R` 装入 `/Applications` 并 detach。安装后 PlistBuddy 核验 `CFBundleShortVersionString=0.4.64`，quarantine 隔离属性已清除，`open` 启动成功（pid 20234），日志新增 `app mounted, locale=zh, view=home`，无 error/panic。
 - **签名与运行时布局实测**：`codesign -dv` 显示 0.4.64「code object is not signed at all」、spctl rejected——与备份的 0.4.62、0.4.63 实测结果完全一致，CI 无 Apple Developer 证书、Intel 包一贯无 Apple 代码签名，非本次安装损坏；去隔离后本机可正常启动。内置 scrcpy 运行时位于 Tauri v2 嵌套路径 `Contents/Resources/resources/scrcpy/`（旧脚本假设的 `Contents/Resources/scrcpy` 不存在），adb/scrcpy/scrcpy-server 等 8 项齐全。
 - **边界（不标 ✅）**：X10-223 的四入口（设备信息/相册/应用管理/文件传输）真机「点击即切页」顺滑度尚未人工点验，待用户手动冒烟；其余同步 Tauri 命令（通知、截图/录屏、按键注入、APK 安装等）仍在主线程；字体 XPC 系统层根因与交互峰值采样仍未闭环（沿用 X10-221/222 边界）。
+
+## X10-225 伴侣 App Aurora v2：四 Tab 重做与 M4 功能（2026-12-15，待发版）
+
+- **需求与评审**：用户确认 HTML 高保真原型 `MirrorDock-内部文档/companion-redesign/MirrorDock伴侣App重设计原型-v2.0.html`（原型回归 56 项断言通过），批准按经典 View（XML + 动态卡片，不迁 Compose）落地，并要求完成后提交、打 tag、出新包。
+- **版本**：companion `versionCode 20 / versionName 0.4.0`（原 19 / 0.3.2）；桌面端保持 0.4.64，不改 PC 版本、数据库、配对协议与自动更新通道。
+- **信息架构与视觉**：设备/文件/动态/设置四 Tab；Aurora 靛蓝+极光青、浅色/深色主题（应用内可强制）、统一 4dp 栅格/44–48dp 触控/语义色；底部导航在纵向布局中占位，不悬浮遮挡内容；TV D-pad 焦点沿用 selectors。
+- **真实功能**：① 连接六态派生（未配对/离线/连接中/已连接/重连中/失败）与恢复动作，连接阶段变化才写事件；② 快捷发文件/通知/捕获/剪贴板 + 六项可核实权限体检（不伪造国产 ROM 自启动，MediaProjection 标为每次确认）；③ 事件中心（连接/配对/文件/权限，最多 200 条、未读 badge、筛选/详情/清空，不记通知正文/剪贴板/配对码）；④ 文件搜索、类型筛选、四种排序、今天/近 7 天/更早分组；⑤ 逐文件真实复制结果落库（成功/失败、时间、原因、源 URI），失败可在持久读权限有效时重试；⑥ 多电脑切换在常驻连接中会停止旧目标并重连；解除单台互信沿用 X10-73 既有语义：删除该电脑凭据并销毁本机身份，其余电脑记录保留但需重新扫码握手。
+- **诚实边界**：当前「发送」是复制到 `下载/MirrorDock` 供电脑端自取，不是网络直传；记录只表示「已放入发送区/复制失败」，不伪造进度、速度或「电脑已接收」。接收历史仍以目录扫描为准。
+- **验证**：`python3 scripts/verify-companion.py` 通过；`python3 scripts/check-companion-kotlin.py` **0 error**（补齐本机缓存 trove4j/zxing/CameraX 后）；JDK17 + Gradle 8.9 + AGP 8.5.2 `:app:assembleDebug` **BUILD SUCCESSFUL**，APK 4.4MB。模拟器 PixelTablet_API36 改 1080×2400/420dpi 实测：冷启动、四 Tab、配对入口、权限体检 6 项、文件列举/搜索、深色切换均可用，logcat `FATAL EXCEPTION` 0。实测中修复三个真实缺陷：设置分组重复 addView 崩溃、margin 转换导致卡片宽度塌成 wrap_content、文件页分段/搜索/主按钮宽度异常；另修深色 hero 按钮文字对比不足。
+- **发版通道**：新增 `.github/workflows/companion-release.yml`，仅响应 `companion-v*`，校验 tag=versionName，复用 `COMPANION_KEYSTORE_BASE64`/`COMPANION_STORE_PASSWORD` 固定签名，gh CLI 直接创建正式 prerelease + APK/SHA256；不触发桌面 `v*` 四平台打包。`companion.yml` 的 push/PR 构建继续作为门禁。
+- **边界（不标 ✅）**：未在用户红米真机与 Android 8–12 实机覆盖；真实电脑配对/TLS、通知授权与转发、MediaProjection 投屏、剪贴板、APK 安装器、失败 URI 重试需真机+电脑端联调；小屏 360dp 与 TV 仅按资源/布局约束实现，未逐台截图。CI Release 资产与覆盖安装以 tag 流水线结果为准。

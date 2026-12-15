@@ -1,59 +1,73 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  视觉体系（X10-73 重构）：保留青碧主色（用户拍板方案 B —— 只换结构与交互，
-  不换品牌色）。主要变化是把「墨色渐变 hero」换成 ToDesk 式的**浅色卡片 +
-  主色 CTA** 结构：层级靠柔和投影与留白建立，而不是靠深色块压住界面。
+  Aurora 设计语言 v2.0（用户已确认 HTML 原型）：
+  星际靛蓝为主、极光青为辅；浅色底 + 白色卡片 + 细描边。
+  旧颜色名全部保留并映射到新色板，ScanActivity 与旧 drawable 无需逐个改动。
 -->
 <resources>
-    <!-- 品牌主色：青碧（不变）。 -->
-    <color name="accent">#1F7F88</color>
-    <color name="accent_bright">#50B0B8</color>
-    <color name="accent_tint">#E6F4F5</color>
-    <!-- 主色深：按压态与强调文字。 -->
-    <color name="accent_dark">#257A82</color>
+    <!-- 品牌主色 -->
+    <color name="accent">#5B6CFF</color>
+    <color name="accent_bright">#7C8AFF</color>
+    <color name="accent_dark">#4655E8</color>
+    <color name="accent_tint">#ECEFFF</color>
+    <color name="accent_on_tint">#4655E8</color>
+    <color name="accent_teal">#0B9E89</color>
+    <color name="accent_teal_tint">#E4F7F2</color>
 
-    <!-- 页面与卡片：冷调浅灰底 + 纯白卡。 -->
-    <color name="screen_bg">#F2F4F7</color>
+    <!-- Aurora 渐变 -->
+    <color name="grad_primary_start">#5869F2</color>
+    <color name="grad_primary_end">#0E9482</color>
+    <color name="grad_hero_start">#5B6CFF</color>
+    <color name="grad_hero_mid">#4854D6</color>
+    <color name="grad_hero_end">#237FA8</color>
+    <color name="hero_text">#FFFFFF</color>
+    <color name="hero_text_secondary">#DDE3FF</color>
+    <color name="hero_button_text">#4655E8</color>
+
+    <!-- 页面与卡片 -->
+    <color name="screen_bg">#EEF1F8</color>
     <color name="card_bg">#FFFFFF</color>
-    <color name="card_bg_subtle">#F7F9FC</color>
+    <color name="card_bg_subtle">#F4F6FC</color>
+    <color name="glass_surface">#F7F9FF</color>
 
-    <!-- 文字三档。 -->
-    <color name="text_primary">#16181D</color>
-    <color name="text_secondary">#5B6470</color>
-    <color name="text_tertiary">#5B6470</color>
+    <!-- 文字 -->
+    <color name="text_primary">#141826</color>
+    <color name="text_secondary">#4A5368</color>
+    <!-- 12sp 说明文字也要达到可读对比，故不用原型里偏浅的 #8A93A8。 -->
+    <color name="text_tertiary">#667089</color>
     <color name="text_on_accent">#FFFFFF</color>
 
-    <!-- 状态语义色（ToDesk 式：在线绿 / 离线灰 / 连接中琥珀 / 危险红）。 -->
-    <color name="success">#0F7A4E</color>
-    <color name="success_bg">#E7F7EF</color>
-    <color name="warn">#8A5A00</color>
-    <color name="warn_bg">#FEF4E6</color>
-    <color name="danger">#E5484D</color>
-    <color name="danger_text">#B91C1C</color>
-    <color name="danger_bg">#FEF2F2</color>
-    <color name="danger_border">#FECACA</color>
+    <!-- 状态语义色：前景文字与浅底成对 -->
+    <color name="success">#127A3D</color>
+    <color name="success_bg">#E7F6ED</color>
+    <color name="warn">#9A5600</color>
+    <color name="warn_bg">#FFF3E0</color>
+    <color name="danger">#D4353D</color>
+    <color name="danger_text">#C02A33</color>
+    <color name="danger_bg">#FDECEE</color>
+    <color name="danger_border">#F4C9CE</color>
+    <color name="info">#245FC4</color>
+    <color name="info_bg">#EAF1FF</color>
 
-    <!-- 分隔线与输入框。 -->
-    <color name="divider">#EEF1F4</color>
-    <color name="input_border">#E2E7EE</color>
-    <color name="input_bg">#F7F9FC</color>
+    <!-- 分隔线与输入 -->
+    <color name="divider">#E8ECF4</color>
+    <color name="input_border">#DCE2EE</color>
+    <color name="input_bg">#F4F6FC</color>
+    <color name="stroke_card">#E1E7F1</color>
+    <color name="track">#E2E7F2</color>
 
-    <!-- 状态点：ready 改用品牌青碧（旧 #6FE3E8 在白底上对比度不足）。 -->
-    <color name="dot_idle">#93A0A3</color>
-    <color name="dot_ready">#2F98A1</color>
-    <color name="file_badge_bg">#E6F4F5</color>
+    <!-- 状态点与文件徽标 -->
+    <color name="dot_idle">#98A1B5</color>
+    <color name="dot_ready">#0E9E86</color>
+    <color name="file_badge_bg">#ECEFFF</color>
 
-    <!-- 卡片描边（X10-76）：现状卡片无描边，仅靠 #FFFFFF 与 #F2F4F7 之间
-         1.10:1 的亮度差 —— 远低于 3:1 可辨识阈值，所以界面对比度不足。
-         不引入 elevation（那会与三处 stateListAnimator="@null" 刻意去掉
-         系统投影的决定冲突），改用细描边 + surface 亮度阶。 -->
-    <color name="stroke_card">#DDE3EA</color>
-
-    <!-- 语义别名：accent_tint 底上的文字色。浅色下可复用 accent_dark，
-         但暗色下 accent_dark 作背景用、accent_on_tint 需提亮，故独立定义。 -->
-    <color name="accent_on_tint">#1A6B73</color>
-
-    <!-- 底部导航：白底 + 顶部细线，选中用品牌色。 -->
+    <!-- 底部导航 -->
     <color name="nav_bg">#FFFFFF</color>
-    <color name="nav_unselected">#5B6470</color>
+    <color name="nav_unselected">#667089</color>
+    <color name="nav_selected">#4655E8</color>
+    <color name="nav_pill">#ECEFFF</color>
+
+    <!-- 弹层 -->
+    <color name="scrim">#73121826</color>
+    <color name="switch_track_off">#D6DCE8</color>
 </resources>
