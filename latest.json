@@ -1,23 +1,23 @@
 {
-  "version": "0.4.60",
-  "notes": "## 工作台结构升级\n\n- **统一公共布局**：设备、连接、镜像、文件、相册、应用、通知与设置等 20 个视图统一页头、统计、表格、加载/错误/空态和面板层级；表格补齐语义标题、键盘可聚焦滚动区域与窄屏滚动。\n- **设备信息与镜像控制**：设备摘要、真实电量/存储/CPU、公共存储目录占用和性能采样重新分组；镜像页增加设备舞台及会话参数、操作分区，保留开始/结束、截图、录制、快捷键与安全提示。\n- **相册与文件管理**：相册支持多选和「取回所选」，保留按当前筛选取回、搜索、预览及懒加载；目录、日期和大小均显示真实字段，视频不显示未读取的时长。文件管理重构路径栏、工具栏和目录状态，保留上传、新建、重命名、删除、下载及读取失败重试。\n- **通知中心**：新增全部、验证码、可回复筛选，筛选不会删除本机历史；快捷回复、验证码复制、打开应用、单条清除和全部清空继续可用，回复结果会直接显示在对应通知下。\n- **设置与帮助**：八组设置分别保留主题、设备级桌面配置、授权、快捷键和日志等专属内容；帮助中心支持同时检索常见问题与知识库，并保留诊断预览和导出。\n\n## 交互与可读性修复\n\n- 修复筛选按钮悬停时文字与背景同色、移动端通知正文拥挤、相册旧渐变遮挡元信息等问题。\n- 修复快捷回复成功或失败提示在新版通知列表中不可见的问题。\n- 新增相册批量取回、通知筛选/回复/清除、文件目录进入与失败重试、设置面板关系等回归测试。\n- 五套主题继续可用；1440、1024、390px 浏览器布局检查未发现页面级横向溢出。\n\n## 验证与已知边界\n\n- 前端类型检查与生产构建通过，11 个测试文件共 **193/193** 项测试通过；Rust 全部目标测试单线程完整复跑 **292/292** 通过。发布前并行复跑时，录制进程 SIGINT 时序用例曾出现 1 次失败，单独复跑及单线程全套复跑均通过；本轮未修改 Rust，该测试的时序敏感性和真实录制收尾仍需后续观察。\n- 桌面与共享 Rust 锁文件离线漏洞扫描均为 **0 个漏洞公告**；仍有既有 unmaintained / unsound 警告， yanked 在线检查因 registry 网络超时未完成，不等同于全部依赖风险清零。\n- 浏览器验证使用临时 Tauri bridge 测试夹具，不是真机验收。真实镜像首帧、通知应用回复、实际媒体与文件传输、安装包安装运行及各平台升级流程仍需在发布后冒烟确认；受保护内容、部分应用音频及 OEM 兼容限制不变。",
-  "pub_date": "2026-12-14T09:41:51Z",
+  "version": "0.4.61",
+  "notes": "## 十个视图按 V4 原型 1:1 对齐\n\n本轮按审计优先级完成剩余 3 个高差异页与 7 个中差异页的结构重构，每页均经过原型同屏双视口（1440 / 390px）逐元素比对、全量测试与生产构建闭环。\n\n- **高差异页**：投屏演示、按键映射、操作回放——统一原型的卡片分区、空态与操作区结构，按键映射与操作回放保留本机持久化、导入导出与校验等真实功能。\n- **中差异页**：定时录制、文件传输、文件管理、截图、录像、批量安装、通知中心——页头主按钮、列表/表格层级、发丝线分隔、空态图标与文案、底部设置行全部对齐原型；通知中心重建为 surface 列表 + 双空态（未连接 / 已连接无通知），保留验证码复制、快捷回复、打开应用、单条清除与全部清空。\n- **布局与适配**：清理各页历史私有类名，新样式全部限定在视图作用域内，避免跨页污染；窄屏下操作区纵向堆叠，双视口检查均无页面级横向溢出。\n- **数据诚实性**：原型中的演示假数据一律不落地，产品内只展示真实设备数据或真实空态；界面颜色全部走主题 CSS 变量，五套主题继续可用，不硬编码原型取色。\n\n## 测试与验证\n\n- 前端测试随重构逐页扩充，从 193 项增至 **11 个测试文件共 211/211 项通过**；TypeScript 类型检查与 Vite 生产构建通过，`git diff --check` 无空白错误。\n- 本轮仅改动前端（React/CSS/测试与任务台账），未修改 Rust、Android 伴侣、依赖与数据 schema；Rust 侧测试结果与 0.4.60 保持一致，CI 将在发版流水线中完整复跑。\n- 浏览器验证使用临时 Tauri bridge 测试夹具与 Playwright 同屏比对，不是真机验收。\n\n## 已知边界\n\n- 真实镜像首帧、companion 通知到达与回复、媒体与文件传输、APK 批量安装、各平台升级流程仍需在发布后做真机冒烟确认。\n- 受保护内容通知、部分应用音频转发与 OEM 兼容性限制不变；定时任务、本地回放与按键映射均为本机能力，不涉及云端服务。",
+  "pub_date": "2026-12-15T02:10:57Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXhtMnkxOW5hRVNGODRDc0VOam9XYnZNNFhubSthd2xqUDdWSGxMMHVzV2ZrWm04Q0tlcXU5QTRnUGdqVVBvZUZXdERaVk1rVkU0ajRYeDZhRDJMbWd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjM5OTMyCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjYwCllWc01LcDZIMno2dXJ5M29rU3lVVGJieTVKQmU1MXJ0cjFScWpqNUxsN3BILzUwUWg3VStLczJlek1LU0NDVUxVaE5wSnBsK3dNQjNsYk9NMlFXS0NBPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.60-beta/MirrorDock_0.4.60_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXpPZjRsS3dJdDVMenZUcXpueEVQdHMrazdycHRnbllqS1dOeHVLSjlYR2lYajk5QllON1h6cWxEdGxKN2dkY3cwVUdpblh4WkNQeFl1dndhNlBBY3dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzAwMDY1CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjYxCnVaT2JyZ0dQdENjcm82ZzkrdFhhNUdTYWZSTVZoSGduZW8xREVkM1dkYlhwV1h0WDNhc1V2dXBrL0J3RlVLQ0FhOVgwWHZ5SENhc2k1dDdDR3VQeERRPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.61-beta/MirrorDock_0.4.61_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaS9RdU1mTWRBOUxHYnRTRXJCRGlxQzg5ZVlzK2hDR2hSNUJIenp6dFpGR044WFBIUUxCU2xvSXZ5dldBZktYQTludnRqL1gxVkdRM0x1VVRDUXdrREFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQxMjY4CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjYwCnhYOTdiMTRlQURYRDFLemZ2Ly9qSDRCcXFQVGhyZitaMlZyWlB3L2ZoMVh1MkVCcmtrZmROK3pvcWdXNTU1bVFsQmNndmh6bHNkSHIxeU1MeFVSOER3PT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.60-beta/MirrorDock_0.4.60_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTUvcXh0YUl5K1BtWWVuVDRrWkdhTWpGNHpMS1NzUWlvNTd6TkRxUXlNRzdSV3VKTElNczNDbXRDZkJWa040OWh2c1ZRWlJSRXZhcjdlU3p1VkxyckFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzAwNTkzCWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjYxCkp6czFRVlkrWkRzNXVJd0dlMi9sRjQzTXJaaXRUejNsNmdVd3JxSys2NHhvdVdUY3YzeU9IaThOYlBVL1p6SjBXUzdqTTZsY2xTVkNtbG4vR3dhTERnPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.61-beta/MirrorDock_0.4.61_x64.app.tar.gz"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaXpDcFRheENJZXMzOGlmenMrbzdmVXkwY3ZFZGhkWFlSZmFVaUpIRndJdTl6aWEvR0pxeXZ4YzhUY3U0ei8xQ2phSHI5N2RGTmVZblNuS1M4SFRYb3dNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQwMDEzCWZpbGU6TWlycm9yRG9ja18wLjQuNjBfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNjAKd2VDUk9OaTR6NHhQMGVKZkQ3Rk9TTFZNRWdPNm1pc2Y0U2M3SUJpby9DNldyaE1nczRqd3FVK1hOTTE1RXUzaGdmaFVFUjA1TFBwaFN2emxLOFViQXc9PQo=",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.60-beta/MirrorDock_0.4.60_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTdheTB0ZXdxL1NCM0dwQnUxc1Y0V1pCdFRoalJVcE1YVksvUmcyTGZPcGVHTlZWSGJvei9wYWF3WEQzZ01ocDRWM0cvdzZpTFh4RHRScG5QS0lZbGdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzAwMjAzCWZpbGU6TWlycm9yRG9ja18wLjQuNjFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNjEKd1dVa05HWTNQMTJNUHhCeGhWZUxqV3lSR01ITEZEU1h4ZEFGVHJPZlM2NTA4Q0pxQzhZNDN2dHJsYzdkeVhwMlBmTllOU1U4MmlWMGQ1a3paTVVHQ0E9PQo=",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.61-beta/MirrorDock_0.4.61_amd64.AppImage"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTIwWlpHdlZSVmhUR2ovOEVXTGl3SldxL1BzL0RicmtqL3dWVExGNEtZNFpsenUwRHZoYkM3ZmNWZDROWE9QdVRQeHcwTlJKcVkyNWh5Um4wME1KeWc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjM5ODQxCWZpbGU6TWlycm9yRG9ja18wLjQuNjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC42MApIZUFtb3NpTWRoZGJPd0FwRytMMEthWkVad1dGNmRhZmhlUjRvWG1WV2ltbUw4RW9yNno5V1BBd0hrK1pTT0o4eThsRTRnYkYrZ3owRC9venhKU1hBdz09Cg==",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.60-beta/MirrorDock_0.4.60_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaS9salBqRiswckY2SkVBYWIydFRlekxXazlwc1JpNzhtZHU2bm05My85a2MvSFhFTkhOMDQrZkxKM0pSMTZXZzk4Q0FiM3J5NGFJWjFBYUMwUWZDN0FrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzAwMTYwCWZpbGU6TWlycm9yRG9ja18wLjQuNjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC42MQpCS1FYaFlmNi9wTkIrMktlSkNOM0F4VHZ5SXRDQ2E1aTNUMmdhNUYxZ1VDQXVoeUtseFdTdk02d05rQ1V1SFJJaWNMRURSWEk0MHBQaFhJSTdVK0hEdz09Cg==",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.61-beta/MirrorDock_0.4.61_x64-setup.exe"
     }
   }
 }
