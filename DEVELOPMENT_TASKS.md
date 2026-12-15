@@ -2279,7 +2279,7 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **签名与运行时布局实测**：`codesign -dv` 显示 0.4.64「code object is not signed at all」、spctl rejected——与备份的 0.4.62、0.4.63 实测结果完全一致，CI 无 Apple Developer 证书、Intel 包一贯无 Apple 代码签名，非本次安装损坏；去隔离后本机可正常启动。内置 scrcpy 运行时位于 Tauri v2 嵌套路径 `Contents/Resources/resources/scrcpy/`（旧脚本假设的 `Contents/Resources/scrcpy` 不存在），adb/scrcpy/scrcpy-server 等 8 项齐全。
 - **边界（不标 ✅）**：X10-223 的四入口（设备信息/相册/应用管理/文件传输）真机「点击即切页」顺滑度尚未人工点验，待用户手动冒烟；其余同步 Tauri 命令（通知、截图/录屏、按键注入、APK 安装等）仍在主线程；字体 XPC 系统层根因与交互峰值采样仍未闭环（沿用 X10-221/222 边界）。
 
-## X10-225 伴侣 App Aurora v2：四 Tab 重做与 M4 功能（2026-12-15，待发版）
+## X10-225 伴侣 App Aurora v2：四 Tab 重做与 M4 功能（2026-12-15，已发布）
 
 - **需求与评审**：用户确认 HTML 高保真原型 `MirrorDock-内部文档/companion-redesign/MirrorDock伴侣App重设计原型-v2.0.html`（原型回归 56 项断言通过），批准按经典 View（XML + 动态卡片，不迁 Compose）落地，并要求完成后提交、打 tag、出新包。
 - **版本**：companion `versionCode 20 / versionName 0.4.0`（原 19 / 0.3.2）；桌面端保持 0.4.64，不改 PC 版本、数据库、配对协议与自动更新通道。
@@ -2288,4 +2288,5 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **诚实边界**：当前「发送」是复制到 `下载/MirrorDock` 供电脑端自取，不是网络直传；记录只表示「已放入发送区/复制失败」，不伪造进度、速度或「电脑已接收」。接收历史仍以目录扫描为准。
 - **验证**：`python3 scripts/verify-companion.py` 通过；`python3 scripts/check-companion-kotlin.py` **0 error**（补齐本机缓存 trove4j/zxing/CameraX 后）；JDK17 + Gradle 8.9 + AGP 8.5.2 `:app:assembleDebug` **BUILD SUCCESSFUL**，APK 4.4MB。模拟器 PixelTablet_API36 改 1080×2400/420dpi 实测：冷启动、四 Tab、配对入口、权限体检 6 项、文件列举/搜索、深色切换均可用，logcat `FATAL EXCEPTION` 0。实测中修复三个真实缺陷：设置分组重复 addView 崩溃、margin 转换导致卡片宽度塌成 wrap_content、文件页分段/搜索/主按钮宽度异常；另修深色 hero 按钮文字对比不足。
 - **发版通道**：新增 `.github/workflows/companion-release.yml`，仅响应 `companion-v*`，校验 tag=versionName，复用 `COMPANION_KEYSTORE_BASE64`/`COMPANION_STORE_PASSWORD` 固定签名，gh CLI 直接创建正式 prerelease + APK/SHA256；不触发桌面 `v*` 四平台打包。`companion.yml` 的 push/PR 构建继续作为门禁。
+- **发布结果**：功能提交 `f1b0727` 已推 main；annotated tag `companion-v0.4.0` 指向该 SHA（tag 对象 `dcc7356`）。发版 run `49582843940` success，main 的 Companion `49582823252` 与 build `49582823185` 均 success。Release <https://github.com/g-star1024/MirrorDock/releases/tag/companion-v0.4.0> 为**非草稿 prerelease**，资产 `MirrorDock-companion-0.4.0.apk` 4,588,989 字节、`SHA256SUMS-companion.txt` 97 字节；APK SHA-256 `7aae2a6839ad9ab533819d76c3840b9cff921b90537ae041e130a6d30049b6e2`，与 CI 输出及 Release digest 一致；日志确认已注入固定签名密钥且 `BUILD SUCCESSFUL`。桌面端未打 `v*` tag、未发新版、latest.json 不变。
 - **边界（不标 ✅）**：未在用户红米真机与 Android 8–12 实机覆盖；真实电脑配对/TLS、通知授权与转发、MediaProjection 投屏、剪贴板、APK 安装器、失败 URI 重试需真机+电脑端联调；小屏 360dp 与 TV 仅按资源/布局约束实现，未逐台截图。CI Release 资产与覆盖安装以 tag 流水线结果为准。
