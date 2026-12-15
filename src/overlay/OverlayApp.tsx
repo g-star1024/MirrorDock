@@ -39,12 +39,14 @@ interface OverlayAppProps {
   onScroll?: (direction: "up" | "down") => void;
 }
 
+// X10-221：工具 label 用中文单字，不用缺字字形（PingFang SC 缺字会触发字体回退 XPC）；
+// 按钮的完整可读名由 title 与 aria-label 承担。
 const TOOLS: { id: Tool; label: string; title: string }[] = [
-  { id: "pen", label: "✎", title: "自由绘制" },
-  { id: "line", label: "╱", title: "直线" },
-  { id: "arrow", label: "→", title: "箭头" },
-  { id: "rect", label: "▭", title: "矩形" },
-  { id: "circle", label: "○", title: "圆形" },
+  { id: "pen", label: "画", title: "自由绘制" },
+  { id: "line", label: "线", title: "直线" },
+  { id: "arrow", label: "箭", title: "箭头" },
+  { id: "rect", label: "框", title: "矩形" },
+  { id: "circle", label: "圆", title: "圆形" },
 ];
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#007aff", "#af52de", "#ffffff"];
 const SIZES = [2, 4, 8];
@@ -223,22 +225,22 @@ export function OverlayApp({ mode, size, deviceSize, onExit, onTap, onStroke, on
               注入
             </button>
             <button type="button" className="overlay-btn" onClick={undo} disabled={!hasStrokes} aria-label="撤销">
-              ↩
+              撤销
             </button>
             <button type="button" className="overlay-btn" onClick={clear} disabled={!hasStrokes} aria-label="清空">
-              ⌫
+              清空
             </button>
           </>
         )}
         <span className="overlay-spacer" />
         <button type="button" className="overlay-btn overlay-exit" onClick={onExit} aria-label="退出标注">
-          ✕
+          退出
         </button>
       </div>
       <div className="overlay-hint">
         {mode === "laser"
           ? "激光笔：移动显示指示点；点击将转发到手机；滚轮滚动手机屏幕。"
-          : "白板：按住拖动画笔；滚轮滚动手机屏幕；「注入」开启后每画完一笔同步到手机屏幕；↩ 撤销 · ⌫ 清空。"}
+          : "白板：按住拖动画笔；滚轮滚动手机屏幕；「注入」开启后每画完一笔同步到手机屏幕；撤销 / 清空。"}
       </div>
     </div>
   );

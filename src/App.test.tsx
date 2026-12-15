@@ -95,6 +95,19 @@ async function openCompanionConnectMode() {
   expect(await screen.findByRole("button", { name: "开始配对" })).toBeInTheDocument();
 }
 
+// X10-221：设置卡改为按分组条件挂载后，必须先进入「设置」并切到对应分组，
+// 目标卡片才会出现在 DOM 中；分组按钮可访问名含附注小字，统一用正则匹配。
+async function openSettingsGroup(groupName: RegExp) {
+  // 已在设置页时只切分组：重复点「设置」会走 openView 同视图分支调用 scrollTo，
+  // 而 jsdom 不实现该方法，会抛 Uncaught Exception。
+  if (!document.querySelector(".settings-nav")) {
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
+  }
+  const nav = await screen.findByRole("navigation", { name: "设置分组" });
+  fireEvent.click(within(nav).getByRole("button", { name: groupName }));
+}
+
 // X10-27 起 Device 携带 physical_serial 与 connections（多通道合并），
 // 夹具缺字段会让 connectionLabel 在渲染期崩溃；这里统一补齐。
 function testDevice(serial: string, label: string, state: "ready" | "unauthorized" | "offline" | "unknown") {
@@ -655,6 +668,10 @@ describe("device nicknames (X10-88)", () => {
 describe("App rendering", () => {
   it("persists_the_selected_ui_theme_without_touching_device_state", async () => {
     render(<App />);
+    // 主题外壳不是设备状态机：没有设备时首页仍如实写空态，不伪造连接。
+    // X10-221：首页面板改为条件挂载，这条空态断言必须在切到设置之前完成；
+    // 空态要等异步设备检查结束（!isChecking）才挂载，因此用 findBy 等待。
+    expect(await screen.findByText("在电脑上安心使用手机")).toBeInTheDocument();
     // X10-153：侧栏改为重构预览结构（side-scroll 内多组静态导航），用侧栏 aside 作用域。
     const sidebar = screen.getByRole("complementary", { name: "主导航" });
     fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
@@ -664,9 +681,6 @@ describe("App rendering", () => {
 
     expect(document.documentElement.dataset.theme).toBe("b");
     expect(localStorage.getItem("mirrordock.uiTheme")).toBe("b");
-    // 主题外壳不是设备状态机：没有设备时仍如实写空态，不伪造连接。
-    // X10-153：侧栏设备树已移除，无设备空态改由「设备中心」主区 page-head 如实承载。
-    expect(screen.getByText("在电脑上安心使用手机")).toBeInTheDocument();
   });
 
   it("resets_scroll_on_view_entry_and_restores_it_when_returning", async () => {
@@ -1203,6 +1217,8 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
+    // X10-221：桌面模式卡条件挂载，先进入设置的对应分组。
+    await openSettingsGroup(/设备与桌面模式/);
 
     // 模块本身存在（不是藏在多会话条件下）。
     expect(await screen.findByText("按设备设置 · 桌面模式")).toBeInTheDocument();
@@ -1222,6 +1238,8 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
+    // X10-221：桌面模式卡条件挂载，先进入设置的对应分组。
+    await openSettingsGroup(/设备与桌面模式/);
 
     expect(await screen.findByText("按设备设置 · 桌面模式")).toBeInTheDocument();
     expect(await screen.findByText(/会作为/)).toBeInTheDocument();
@@ -1243,6 +1261,8 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
+    // X10-221：桌面模式卡条件挂载，先进入设置的对应分组。
+    await openSettingsGroup(/设备与桌面模式/);
 
     const toggle = await screen.findByRole("checkbox", { name: "桌面模式（独立虚拟屏幕）" });
     // 挂载拉取后清空调用记录，只关注「翻转开关」这一次动作。
@@ -1314,8 +1334,11 @@ describe("App rendering", () => {
     });
 
     render(<App />);
+    // X10-221：诊断面板随帮助中心条件挂载，先从侧栏进入帮助中心。
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "帮助中心" }));
 
-    // 面板常驻可见，导出在预览前不可用。
+    // 导出在预览前不可用。
     const exportButton = await screen.findByRole("button", { name: "导出为文件" });
     expect(exportButton).toBeDisabled();
 
@@ -1543,15 +1566,21 @@ describe("entitlement", () => {
 
   it("free_edition_shows_activation_ui_and_locks_recording_switch", async () => {
     render(<App />);
-    expect(await screen.findByText((_, el) => el?.classList.contains("badge") === true && el.textContent === "免费版")).toBeInTheDocument();
+    // X10-221：录制开关在「镜像窗口」卡，授权 UI 在「版本与授权」卡，分两次切换分组断言。
+    await openSettingsGroup(/镜像窗口/);
     const recordBox = screen.getByRole("checkbox", { name: /启用视频录制/ });
     expect(recordBox).toBeDisabled();
     expect(screen.getByText(/专业版功能，在下方「版本与授权」激活后可用/)).toBeInTheDocument();
+
+    await openSettingsGroup(/版本与授权/);
+    expect(await screen.findByText((_, el) => el?.classList.contains("badge") === true && el.textContent === "免费版")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "激活专业版" })).toBeDisabled();
   });
 
   it("activate_clicks_send_license_to_local_backend_only", async () => {
     render(<App />);
+    // X10-221：授权输入与激活按钮在「版本与授权」卡；录制开关在「镜像窗口」卡。
+    await openSettingsGroup(/版本与授权/);
     const input = await screen.findByPlaceholderText("MD1-XXXXXX-XXXXXX-…");
     fireEvent.change(input, { target: { value: "MD1-TESTLICENSE" } });
     invokeMock.mockImplementation((cmd: string) => {
@@ -1568,11 +1597,15 @@ describe("entitlement", () => {
     // 激活后呈现专业版状态与撤销入口，录制开关恢复可用。
     expect(await screen.findByText((_, el) => el?.classList.contains("badge") === true && el.textContent === "专业版 · 2026-001 · 永久有效")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "撤销本机授权" })).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: /启用视频录制/ })).toBeEnabled();
+    // 授权状态全局更新；切到「镜像窗口」卡后录制开关恢复可用。
+    await openSettingsGroup(/镜像窗口/);
+    expect(await screen.findByRole("checkbox", { name: /启用视频录制/ })).toBeEnabled();
   });
 
   it("activation_failure_shows_backend_message_without_echoing_key", async () => {
     render(<App />);
+    // X10-221：授权卡条件挂载，先进入「版本与授权」分组。
+    await openSettingsGroup(/版本与授权/);
     const input = await screen.findByPlaceholderText("MD1-XXXXXX-XXXXXX-…");
     fireEvent.change(input, { target: { value: "MD1-BADKEY" } });
     invokeMock.mockImplementation((cmd: string) => {
@@ -1617,6 +1650,8 @@ describe("shortcuts and rotation", () => {
 
   it("settings_page_edits_and_persists_shortcut_combos", async () => {
     render(<App />);
+    // X10-221：快捷键卡条件挂载，先进入「全局快捷键」分组。
+    await openSettingsGroup(/全局快捷键/);
     const input = await screen.findByPlaceholderText("CommandOrControl+Alt+S");
     fireEvent.change(input, { target: { value: "Ctrl+Shift+K" } });
     const stored = JSON.parse(localStorage.getItem("mirrordock.shortcuts") ?? "{}");
@@ -1625,6 +1660,8 @@ describe("shortcuts and rotation", () => {
 
   it("rotation_defaults_to_following_the_device_instead_of_locking", async () => {
     render(<App />);
+    // X10-221：镜像窗口卡条件挂载，先进入对应分组。
+    await openSettingsGroup(/镜像窗口/);
     // X10-86 后是自绘下拉（button + 浮层），无原生 value；断言默认选中项文案。
     const rotationSelect = await screen.findByRole("button", { name: /显示方向/ });
     // 「自动（跟随手机）」必须是默认选中项，锁定角度只能由用户显式选择。
@@ -1716,6 +1753,8 @@ describe("general settings (tray, autostart, dock)", () => {
 
   it("toggles_launch_at_login_through_the_autostart_plugin", async () => {
     render(<App />);
+    // X10-221：通用设置卡条件挂载，先进入「通用」分组。
+    await openSettingsGroup(/通用/);
     const checkbox = await screen.findByRole("checkbox", { name: /开机自动启动/ });
     expect((checkbox as HTMLInputElement).checked).toBe(false);
     fireEvent.click(checkbox);
@@ -1728,6 +1767,8 @@ describe("general settings (tray, autostart, dock)", () => {
 
   it("explains_close_to_tray_and_right_click_wake_upfront", async () => {
     render(<App />);
+    // X10-221：通用设置卡条件挂载，先进入「通用」分组。
+    await openSettingsGroup(/通用/);
     expect(await screen.findByText(/点窗口关闭按钮 = 最小化到菜单栏\/托盘/)).toBeInTheDocument();
     expect(
       await screen.findByText(/在镜像窗口上点右键即可直接点亮屏幕，不必回到本窗口/),
@@ -1747,6 +1788,8 @@ describe("general settings (tray, autostart, dock)", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
+    // X10-221：通用设置卡条件挂载，先进入「通用」分组。
+    await openSettingsGroup(/通用/);
     const checkbox = await screen.findByRole("checkbox", { name: "断线自动重连" });
     expect((checkbox as HTMLInputElement).checked).toBe(true);
     expect(await screen.findByText(/无线掉线等手机回网/)).toBeInTheDocument();
@@ -1769,12 +1812,15 @@ describe("general settings (tray, autostart, dock)", () => {
     try {
       stubUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120");
       const windows = render(<App />);
-      await screen.findByRole("checkbox", { name: /开机自动启动/ });
+      // X10-221：通用卡条件挂载，两次 render 后都要显式进入设置分组。
+      await openSettingsGroup(/通用/);
+      expect(await screen.findByRole("checkbox", { name: /开机自动启动/ })).toBeInTheDocument();
       expect(screen.queryByRole("checkbox", { name: /隐藏 Dock 图标/ })).not.toBeInTheDocument();
       windows.unmount();
 
       stubUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15");
       render(<App />);
+      await openSettingsGroup(/通用/);
       expect(await screen.findByRole("checkbox", { name: /隐藏 Dock 图标/ })).toBeInTheDocument();
     } finally {
       Object.defineProperty(window.navigator, "userAgent", { value: original, configurable: true });
@@ -2235,14 +2281,14 @@ describe("file transfer presentation (X10-75)", () => {
     const pageHead = screen.getByRole("heading", { name: "文件传输" }).closest(".assistant-work-head") as HTMLElement;
     expect(within(pageHead).getByRole("button", { name: "页面操作：刷新文件" })).toBeInTheDocument();
 
-    // 原型骨架：transfer-layout 内先 section（手机 → 电脑）后 aside（电脑 → 手机），
+    // 原型骨架：transfer-layout 内先 section（手机 / 电脑）后 aside（电脑 / 手机），
     // 旧实现左右顺序反转。
     const layout = document.querySelector(".transfer-layout") as HTMLElement;
     expect(layout).toBeInTheDocument();
     expect(layout.firstElementChild?.tagName).toBe("SECTION");
     expect(layout.children[1]?.tagName).toBe("ASIDE");
-    expect(within(layout).getByRole("heading", { name: "手机 → 电脑" })).toBeInTheDocument();
-    expect(within(layout).getByRole("heading", { name: "电脑 → 手机" })).toBeInTheDocument();
+    expect(within(layout).getByRole("heading", { name: "手机 / 电脑" })).toBeInTheDocument();
+    expect(within(layout).getByRole("heading", { name: "电脑 / 手机" })).toBeInTheDocument();
 
     // 左栏 3 列表：文件 / 状态 / 操作（原型表头文案，旧实现为「名称」）。
     expect(within(layout).getByRole("columnheader", { name: "文件" })).toBeInTheDocument();
@@ -3451,5 +3497,75 @@ describe("polling gating and lazy qrcode (X10-219)", () => {
 
     // 第 3 次轮询起 mock 返回 boundsB：几何变化后立即恢复写 IPC 同步 overlay。
     await waitFor(() => expect(writeCount()).toBe(2));
+  });
+});
+
+// X10-221 重页面减载：相册 / 应用清单首屏渲染窗口收敛 + 手动「加载更多」补齐。
+// jsdom 的 IntersectionObserver 构造存在但回调不触发，滚动自动追加在测试里不会发生，
+// 因此这里确定性地验证首屏窗口与手动按钮两条契约。
+describe("X10-221 长列表首屏窗口化", () => {
+  // jsdom 不提供 IntersectionObserver；空构造即可——回调不触发，确定性验证手动加载路径。
+  class ObserverMock {
+    observe = vi.fn();
+    disconnect = vi.fn();
+    unobserve = vi.fn();
+  }
+
+  it("相册 35 条时首屏只渲染 28 张，点「加载更多」补齐全部", async () => {
+    vi.stubGlobal("IntersectionObserver", ObserverMock);
+    const media = Array.from({ length: 35 }, (_, index) => ({
+      id: `m${index}`,
+      name: `p${index}.jpg`,
+      path: `/sdcard/DCIM/Camera/p${index}.jpg`,
+      kind: "image" as const,
+      dateAdded: 1_734_000_000 + index,
+      size: 1000 + index,
+    }));
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "check_adb_devices") {
+        return Promise.resolve(adbCheck({ devices: [testDevice("phone", "Pixel 8", "ready")] }));
+      }
+      if (cmd === "list_gallery_media") return Promise.resolve(media);
+      return baseInvoke(cmd);
+    });
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "相册" }));
+
+    const selectButtons = await screen.findAllByRole("button", { name: /^选择 / });
+    expect(selectButtons).toHaveLength(28);
+    const loadMore = screen.getByRole("button", { name: "加载更多（还有 7 条）" });
+    fireEvent.click(loadMore);
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /^选择 / })).toHaveLength(35),
+    );
+    expect(screen.queryByRole("button", { name: /^加载更多/ })).not.toBeInTheDocument();
+  });
+
+  it("应用清单 65 个时首屏只渲染 60 行，点「加载更多」补齐全部", async () => {
+    vi.stubGlobal("IntersectionObserver", ObserverMock);
+    const apps = Array.from({ length: 65 }, (_, index) => ({
+      package: `com.example.app${index}`,
+      name: `应用${index}`,
+    }));
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "check_adb_devices") {
+        return Promise.resolve(adbCheck({ devices: [testDevice("phone", "Pixel 8", "ready")] }));
+      }
+      if (cmd === "list_device_apps") return Promise.resolve(apps);
+      return baseInvoke(cmd);
+    });
+    render(<App />);
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "应用管理" }));
+
+    const openButtons = await screen.findAllByRole("button", { name: "打开" });
+    expect(openButtons).toHaveLength(60);
+    const loadMore = screen.getByRole("button", { name: "加载更多（还有 5 项）" });
+    fireEvent.click(loadMore);
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "打开" })).toHaveLength(65),
+    );
+    expect(screen.queryByRole("button", { name: /^加载更多/ })).not.toBeInTheDocument();
   });
 });

@@ -1202,6 +1202,59 @@ function NavIcon({ d }: { d: string }) {
   );
 }
 
+// X10-221：特殊字形收敛。PingFang SC 不含 → ⌘ ⌕ ⌥ ✓ ★ ↑↓ ⚠ 🔒 ✎ 的字形，
+// 每次文本 layout 都要经系统字体 XPC 同步回退找字形；窗口处于后台 Space 时该 XPC
+// 可挂起主线程（采样实证的冻死根因）。统一改为内联 SVG：1em 随字号缩放、
+// currentColor 继承文字色，视觉贴近原字符；纯装饰统一 aria-hidden，可读名称由
+// 相邻文本或按钮 aria-label 承担。
+type GlyphName =
+  | "arrow-right"
+  | "arrow-up"
+  | "arrow-down"
+  | "command"
+  | "option"
+  | "search"
+  | "check"
+  | "star"
+  | "star-outline"
+  | "warning"
+  | "lock"
+  | "edit";
+const GLYPH_PATHS: Record<GlyphName, ReactNode> = {
+  "arrow-right": (<><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></>),
+  "arrow-up": (<><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></>),
+  "arrow-down": (<><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></>),
+  // 四瓣环：⌘ 命令键。
+  command: (<><path d="M15 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /><path d="M18 15h2a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v2" /><path d="M6 18v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v2z" /></>),
+  // ⌥ Option 键：底线加斜切。
+  option: (<><path d="M3 3h6l6 18h6" /><path d="M14 3h7" /></>),
+  search: (<><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></>),
+  check: <path d="m20 6-11 11-5-5" />,
+  star: <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />,
+  "star-outline": <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />,
+  warning: (<><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /><path d="M12 9v4" /><path d="M12 17h.01" /></>),
+  lock: (<><rect width="18" height="11" x="3" y="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>),
+  edit: (<><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></>),
+};
+function Glyph({ name, className = "" }: { name: GlyphName; className?: string }) {
+  const filled = name === "star";
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`glyph${className ? ` ${className}` : ""}`}
+      fill={filled ? "currentColor" : "none"}
+      stroke={filled ? "none" : "currentColor"}
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {GLYPH_PATHS[name]}
+    </svg>
+  );
+}
+
 export type TransferGroup = { kind: string; label: string; files: string[] };
 
 /**
@@ -1242,9 +1295,13 @@ function App() {
   const [viewFilter, setViewFilter] = useState("");
   // X10-146：应用管理按预览在卡头提供名称 / 包名排序；只影响展示顺序。
   const [appsSort, setAppsSort] = useState<"name" | "package">("name");
-  // X10-166 懒加载：应用清单首屏只渲染 120 条，避免数百行全量渲染卡顿。
-  const [appsLimit, setAppsLimit] = useState(120);
+  // X10-166 懒加载；X10-221：首屏由 120 降到 60 行（344 包全量挂载 DOM 节点过多），
+  // 滚动到哨兵自动追加 APPS_PAGE，手动「加载更多」保留作兜底。
+  const APPS_INITIAL = 60;
   const APPS_PAGE = 120;
+  const [appsLimit, setAppsLimit] = useState(APPS_INITIAL);
+  // X10-221：应用清单滚动自动追加哨兵。
+  const appsLoadMoreRef = useRef<HTMLDivElement | null>(null);
   // X10-153：侧栏按重构预览 1:1 复刻——静态分组标题 + 常显导航项（无折叠、无设备树）。
   // 分组数据与视图键见 assistantViews.tsx ASSISTANT_GROUPS（与预览 NAV 完全一致）。
   const [uiTheme, setUiTheme] = useState<UiThemeKey>(() => readUiTheme());
@@ -1338,7 +1395,7 @@ function App() {
         setCmdkIndex(0);
       } else if ((event.metaKey || event.ctrlKey) && key === "b") {
         event.preventDefault();
-        logEvent("info", `sidebar hotkey ⌘B pressed, current=${railCollapsed ? "collapsed" : "expanded"}`);
+        logEvent("info", `sidebar hotkey Cmd+B pressed, current=${railCollapsed ? "collapsed" : "expanded"}`);
         setRailCollapsed((collapsed) => !collapsed);
       }
     };
@@ -1468,9 +1525,11 @@ function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [galleryLightbox]);
-  // X10-166 相册懒加载：首屏只渲染 120 条，避免 2000 条全量渲染卡顿；点「加载更多」再 +120。
-  const [galleryLimit, setGalleryLimit] = useState(120);
-  const GALLERY_PAGE = 120;
+  // X10-166 相册懒加载；X10-221 卡顿缓解：首屏由 120 降到 28（性能采样时 62 张图已致位图绘制占主线程近半、
+  // RSS 达 1GB），滚动到底部哨兵自动追加 GALLERY_PAGE，手动「加载更多」保留作兜底。
+  const GALLERY_INITIAL = 28;
+  const GALLERY_PAGE = 60;
+  const [galleryLimit, setGalleryLimit] = useState(GALLERY_INITIAL);
   // X10-185 相册视图切换：宫格 / 列表 二选一（原来上下并列功能重复）。默认宫格。
   const [galleryView, setGalleryView] = useState<"grid" | "list">("grid");
   const [gallerySelected, setGallerySelected] = useState<ReadonlySet<string>>(new Set());
@@ -1485,6 +1544,8 @@ function App() {
   const galleryPreviewQueueRef = useRef<string[]>([]);
   const galleryPreviewQueuedRef = useRef(new Set<string>());
   const galleryPreviewInflightRef = useRef(0);
+  // X10-221：相册滚动自动追加的哨兵（宫格 / 列表共用同一个「加载更多」行）。
+  const galleryLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const galleryGenerationRef = useRef(0);
   const galleryRequestSerialRef = useRef<string | null>(null);
   const galleryLoadedSerialRef = useRef<string | null>(null);
@@ -3704,7 +3765,24 @@ function App() {
     nodes.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
     // 缩略图完成会频繁更新 paths/loading；这些状态由 ref 读取，不应重建观察器。
-  }, [view, galleryItems, visibleGalleryItems]);
+    // X10-221：依赖补上 galleryVisible——galleryLimit 增长后新挂载的卡片也要观察，
+    // 否则自动/手动追加出的图片永远停在占位符（旧实现手动「加载更多」即有此隐患）。
+  }, [view, galleryItems, visibleGalleryItems, galleryVisible]);
+
+  // X10-221：相册滚动自动追加——哨兵进入视口附近（提前 240px）就扩一屏，
+  // 免手动点「加载更多」；哨兵仅在还有未渲染条目时挂载，全部渲染后 effect 自动断开。
+  useEffect(() => {
+    if (view !== "album") return;
+    const sentinel = galleryLoadMoreRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setGalleryLimit((limit) => limit + GALLERY_PAGE);
+      }
+    }, { rootMargin: "240px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [view, galleryLimit, visibleGalleryItems.length]);
 
   // -- X10-130 按键映射 --
 
@@ -3813,7 +3891,7 @@ function App() {
     setKeymapNotice(null);
     try {
       await injectAction(binding.action);
-      setLastInjected(`${binding.label} → ${describeAction(binding.action)}：已发送。`);
+      setLastInjected(`${binding.label} -> ${describeAction(binding.action)}：已发送。`);
     } catch (error) {
       setKeymapError(errorMessage(error, "注入没有成功。"));
     }
@@ -5035,11 +5113,11 @@ function App() {
   }, [view, transferDeviceSerial]);
   // X10-166 懒加载：筛选 / 搜索变化时回到首屏，避免分页停在深处。
   useEffect(() => {
-    setGalleryLimit(GALLERY_PAGE);
+    setGalleryLimit(GALLERY_INITIAL);
   }, [galleryFilter, galleryQuery]);
   // X10-166 懒加载：应用清单搜索 / 排序变化时回到首屏。
   useEffect(() => {
-    setAppsLimit(APPS_PAGE);
+    setAppsLimit(APPS_INITIAL);
   }, [viewFilter, appsSort]);
   // X10-60：伴侣端崩溃堆栈上报（本地点对点，仅界面展示）。
   useEffect(() => {
@@ -5192,6 +5270,19 @@ function App() {
       : visibleDeviceApps;
   }, [visibleDeviceApps, viewFilter]);
   const appsVisible = useMemo(() => filteredDeviceApps.slice(0, appsLimit), [filteredDeviceApps, appsLimit]);
+  // X10-221：应用清单滚动自动追加（与相册同构），哨兵进入视口附近即扩一屏。
+  useEffect(() => {
+    if (view !== "apps") return;
+    const sentinel = appsLoadMoreRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setAppsLimit((limit) => limit + APPS_PAGE);
+      }
+    }, { rootMargin: "240px" });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [view, appsLimit, filteredDeviceApps.length]);
   const helpSearch = helpQuery.trim().toLocaleLowerCase();
   const visibleHelpArticles = useMemo(() => helpArticles.filter((article) =>
     !helpSearch || `${article.title} ${article.paragraphs.join(" ")}`.toLocaleLowerCase().includes(helpSearch),
@@ -5356,7 +5447,7 @@ function App() {
             title={favorite ? "取消收藏" : "收藏（最近列表置顶）"}
             onClick={() => toggleFavoriteDevice(device.serial)}
           >
-            {favorite ? "★" : "☆"}
+            {favorite ? <Glyph name="star" /> : <Glyph name="star-outline" />}
           </button>
         )}
         {device.state === "ready" && (
@@ -5677,7 +5768,7 @@ function App() {
                   </div>
                 ) : visibleMultiRows.length === 0 ? (
                   <div className="empty state-empty">
-                    <span className="empty-icon" aria-hidden="true">⌕</span>
+                    <span className="empty-icon" aria-hidden="true"><Glyph name="search" /></span>
                     <h3>没有匹配的设备或会话</h3>
                     <p>没有找到符合「{viewFilter.trim()}」的设备名、序列号、通道或状态，请更换关键词。</p>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewFilter("")}>清除筛选</button>
@@ -5762,7 +5853,7 @@ function App() {
             kind: "custom",
             children: (
               <div className="mirror-control-grid">
-                <WorkspacePanel title="会话参数" hint="以下为当前真实设置；完整选项在“设置 → 镜像窗口”中修改。" actions={<button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSettingsGroup("mirror"); openView("settings"); }}>修改参数</button>}>
+                <WorkspacePanel title="会话参数" hint="以下为当前真实设置；完整选项在“设置 / 镜像窗口”中修改。" actions={<button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSettingsGroup("mirror"); openView("settings"); }}>修改参数</button>}>
                   <dl className="mirror-params">{mirrorParams.map(([label, value]) => <div className="setting-row" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
                 </WorkspacePanel>
                 <div className="mirror-side-stack">
@@ -5770,7 +5861,7 @@ function App() {
                     <div className="mirror-action-grid">
                       <button type="button" className="btn btn-secondary" disabled={!readyDevice || screenshotBusy} onClick={() => readyDevice && void captureScreen(readyDevice.serial)}>{screenshotBusy ? "截图处理中…" : "立即截图"}</button>
                       <button type="button" className="btn btn-secondary" disabled={recordingBusy} onClick={() => void toggleRecording()}>{recording?.active ? "结束录制" : "开始录制"}</button>
-                      <button type="button" className="btn btn-secondary" onClick={() => { setSettingsGroup("shortcuts"); openView("settings"); }}>旋转快捷键 · {shortcuts.rotate.replace("CommandOrControl", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt")}</button>
+                      <button type="button" className="btn btn-secondary" onClick={() => { setSettingsGroup("shortcuts"); openView("settings"); }}>旋转快捷键 · {shortcuts.rotate.replace("CommandOrControl", isMac ? "Cmd" : "Ctrl").replace("Alt", isMac ? "Opt" : "Alt")}</button>
                       <button type="button" className="btn btn-secondary" onClick={() => openView("keymap")}>打开按键映射</button>
                     </div>
                   </WorkspacePanel>
@@ -5796,7 +5887,7 @@ function App() {
                   { title: "窗口排列", desc: "单屏演示无需辅助功能权限", ok: true },
                 ].map((step) => (
                   <div key={step.title} className={`permission-step${step.ok ? "" : " is-warn"}`}>
-                    <b>{step.ok ? "✓" : "!"} {step.title}</b>
+                    <b>{step.ok ? <Glyph name="check" /> : "!"} {step.title}</b>
                     <span>{step.desc}</span>
                   </div>
                 ))}
@@ -5898,8 +5989,8 @@ function App() {
                                   <button type="button" className="btn-ghost" disabled={deckPresenting === slide.path} onClick={() => void presentDeckSlide(slide)}>
                                     {deckPresenting === slide.path ? "投屏中…" : "投屏到手机"}
                                   </button>
-                                  <button type="button" className="btn-ghost" disabled={index === 0} onClick={() => moveDeckSlide(index, -1)} aria-label={`上移 ${slide.name}`}>↑</button>
-                                  <button type="button" className="btn-ghost" disabled={index === deckSlides.length - 1} onClick={() => moveDeckSlide(index, 1)} aria-label={`下移 ${slide.name}`}>↓</button>
+                                  <button type="button" className="btn-ghost" disabled={index === 0} onClick={() => moveDeckSlide(index, -1)} aria-label={`上移 ${slide.name}`}><Glyph name="arrow-up" /></button>
+                                  <button type="button" className="btn-ghost" disabled={index === deckSlides.length - 1} onClick={() => moveDeckSlide(index, 1)} aria-label={`下移 ${slide.name}`}><Glyph name="arrow-down" /></button>
                                   <button type="button" className="btn-ghost danger" onClick={() => removeDeckSlide(index)}>移除</button>
                                 </td>
                               </tr>
@@ -5948,7 +6039,7 @@ function App() {
                   <span className="spacer" />
                 </div>
                 <div className="card-body">
-                  <p className="hint">激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空（「注入」开关默认关闭，开启后笔画以触摸轨迹同步到手机）；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。窗口移动权限：macOS 需「辅助功能」（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 MirrorDock）；Windows 无需额外权限；Linux 需安装 xdotool（Wayland 下仅对 XWayland 窗口有效）。</p>
+                  <p className="hint">激光笔在镜像窗口上显示跟随指示点；白板可绘制箭头/矩形/圆并撤销清空（「注入」开关默认关闭，开启后笔画以触摸轨迹同步到手机）；「全部排列」把多台设备的镜像窗口按网格对齐到主屏。窗口移动权限：macOS 需「辅助功能」（系统设置 / 隐私与安全性 / 辅助功能 / 勾选 MirrorDock）；Windows 无需额外权限；Linux 需安装 xdotool（Wayland 下仅对 XWayland 窗口有效）。</p>
                   {overlayNotice && <p className="notice ok" role="status">{overlayNotice}</p>}
                   {overlayError && <p className="notice bad" role="alert">{overlayError}</p>}
                   {arrangeMessage && !overlayError && <p className="hint">最近一次排列：{arrangeMessage}</p>}
@@ -6500,7 +6591,7 @@ function App() {
                     右窄栏「电脑 → 手机」dropzone + 手动剪贴板 surface（旧实现左右顺序反转）。 */}
                 <section className="transfer-files-card">
                   <div className="section-head">
-                    <h2>手机 → 电脑</h2>
+                    <h2>手机 / 电脑</h2>
                     <span className="grow" />
                     {deviceFiles !== null && <span className="small muted">{deviceFiles.length} 项</span>}
                   </div>
@@ -6547,7 +6638,7 @@ function App() {
                   </div>
                 </section>
                 <aside className="transfer-side">
-                  <div className="section-head"><h2>电脑 → 手机</h2></div>
+                  <div className="section-head"><h2>电脑 / 手机</h2></div>
                   <button
                     type="button"
                     className="dropzone"
@@ -6649,7 +6740,7 @@ function App() {
                   ) : fmEntries === null ? (
                     <div className="empty state-empty" role={fmError ? "alert" : "status"}><span className={`empty-icon${fmBusy ? " state-spinner" : ""}`} aria-hidden="true">{fmBusy ? "" : "▤"}</span><h3>{fmBusy ? "正在读取目录" : fmError ? "目录读取失败" : "尚未读取目录"}</h3><p>{fmError ?? (fmBusy ? "正在通过 ADB 获取真实文件列表。" : "点“刷新”查看当前目录。")}</p>{!fmBusy && <button type="button" className="btn btn-secondary btn-sm" onClick={() => transferDeviceSerial && void loadFmDir(transferDeviceSerial, fmPath)}>重新读取</button>}</div>
                   ) : visible.length === 0 ? (
-                    <div className="empty state-empty"><span className="empty-icon" aria-hidden="true">⌕</span><h3>{query ? "没有匹配的条目" : "这个文件夹是空的。"}</h3><p>{query ? `当前目录中没有名称包含「${fmSearch}」的文件或文件夹。` : "可以上传文件，或在当前目录新建文件夹。"}</p>{query && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFmSearch("")}>清除筛选</button>}</div>
+                    <div className="empty state-empty"><span className="empty-icon" aria-hidden="true"><Glyph name="search" /></span><h3>{query ? "没有匹配的条目" : "这个文件夹是空的。"}</h3><p>{query ? `当前目录中没有名称包含「${fmSearch}」的文件或文件夹。` : "可以上传文件，或在当前目录新建文件夹。"}</p>{query && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFmSearch("")}>清除筛选</button>}</div>
                   ) : fmView === "grid" ? (
                     <div className="fm-grid" role="list" aria-label="手机存储目录（宫格视图）">
                       {visible.map((entry) => {
@@ -6970,7 +7061,7 @@ function App() {
                           aria-label={`${gallerySelected.has(item.path) ? "取消选择" : "选择"} ${item.name}`}
                           aria-pressed={gallerySelected.has(item.path)}
                           onClick={() => toggleGallerySelected(item.path)}
-                        >{gallerySelected.has(item.path) ? "✓" : ""}</button>
+                        >{gallerySelected.has(item.path) ? <Glyph name="check" /> : null}</button>
                         <button
                           type="button"
                           className="gallery-thumb"
@@ -7045,7 +7136,7 @@ function App() {
                   </div>
                 )}
                 {galleryLimit < visibleGalleryItems.length && (
-                  <div className="load-more-row">
+                  <div className="load-more-row" ref={galleryLoadMoreRef}>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGalleryLimit((limit) => limit + GALLERY_PAGE)}>
                       加载更多（还有 {visibleGalleryItems.length - galleryLimit} 条）
                     </button>
@@ -7226,7 +7317,7 @@ function App() {
                   <span className="badge neutral">{filteredApps.length} 项</span>
                   <span className="spacer" />
                   <label className="search-box">
-                    <span aria-hidden="true">⌕</span>
+                    <span aria-hidden="true"><Glyph name="search" /></span>
                     <input
                       type="search"
                       value={viewFilter}
@@ -7308,7 +7399,7 @@ function App() {
                   <div className="empty hint"><p>{viewFilter.trim() ? `没有匹配「${viewFilter}」的应用` : "尚未读取应用清单；连接设备后点「刷新清单」。"}</p></div>
                 )}
                 {appsLimit < filteredApps.length && (
-                  <div className="load-more-row">
+                  <div className="load-more-row" ref={appsLoadMoreRef}>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAppsLimit((limit) => limit + APPS_PAGE)}>
                       加载更多（还有 {filteredApps.length - appsLimit} 项）
                     </button>
@@ -7323,7 +7414,12 @@ function App() {
             ),
           },
           // X10-159：静态说明移入帮助中心知识库（kb-apps），此处只保留动态操作结果（设备/进度状态保留）。
-          { kind: "note", text: appActionNotice ? `${appActionNotice.error ? "⚠" : "✓"} ${appActionNotice.text}` : `目标设备：${currentDeviceLabel ?? "未选择设备"} · 进度：${batchBusy ? "正在逐个安装…" : "空闲"}` },
+          // X10-221：去掉 ⚠/✓ 字符前缀，失败改由告警框语义（kind_of_alert）表达，避免缺字 XPC。
+          {
+            kind: "note",
+            text: appActionNotice ? appActionNotice.text : `目标设备：${currentDeviceLabel ?? "未选择设备"} · 进度：${batchBusy ? "正在逐个安装…" : "空闲"}`,
+            ...(appActionNotice?.error ? { kind_of_alert: "warn" as const } : {}),
+          },
         ];
       }
       case "notify": {
@@ -7621,9 +7717,9 @@ function App() {
           aria-label="打开命令面板"
           onClick={(event) => { cmdkLastActiveRef.current = event.currentTarget; setCmdkOpen(true); setCmdkQuery(""); setCmdkIndex(0); }}
         >
-          <span aria-hidden="true">⌕</span>
+          <span aria-hidden="true"><Glyph name="search" /></span>
           搜索功能或执行命令
-          <kbd aria-hidden="true">⌘K</kbd>
+          <kbd aria-hidden="true"><Glyph name="command" />K</kbd>
         </button>
         <div className="title-right">
           <span className="title-device-pill" title={topbarStatus}>
@@ -7706,7 +7802,7 @@ function App() {
               className="icon-btn"
               type="button"
               aria-label={railCollapsed ? "展开侧栏" : "折叠侧栏"}
-              title="折叠侧栏 ⌘B"
+              title="折叠侧栏 Cmd+B"
               onClick={() => {
                 logEvent("info", `sidebar collapse button clicked, current=${railCollapsed ? "collapsed" : "expanded"}`);
                 setRailCollapsed((collapsed) => !collapsed);
@@ -7746,7 +7842,7 @@ function App() {
           <div className="assistant-work-spacer" />
           {FILTERABLE_VIEWS.has(view) && (
             <label className="assistant-work-search">
-              <span aria-hidden="true">⌕</span>
+              <span aria-hidden="true"><Glyph name="search" /></span>
               <input
                 type="search"
                 aria-label="筛选本页内容"
@@ -7783,7 +7879,10 @@ function App() {
           {isLegacyView ? (
           <>
           {/* -- 连接（主页） ------------------------------------------------ */}
-          <section className={`tab-panel ${tab === "home" ? "" : "panel-hidden"}`} aria-label="连接">
+          {/* X10-221：四个连接页面板改为按当前 tab 条件挂载（原实现常驻 + panel-hidden），
+              削减稳态 DOM 与隐藏面板的字体/layout 开销；输入均受控、<details> 均受控，切走不丢状态。 */}
+          {tab === "home" && (
+          <section className="tab-panel" aria-label="连接">
             {/* X10-150：按预览模板重构设备中心。有就绪设备时显示主设备 Hero 卡
                 （身份/系统/连接/电量/镜像会话，全部真实数据），无设备时保留原引导页。 */}
             {readyDevice ? (() => {
@@ -7822,7 +7921,7 @@ function App() {
                         title={primaryFavorite ? "取消收藏" : "收藏（最近列表置顶）"}
                         onClick={() => toggleFavoriteDevice(primary.serial)}
                       >
-                        {primaryFavorite ? "★" : "☆"}
+                        {primaryFavorite ? <Glyph name="star" /> : <Glyph name="star-outline" />}
                       </button>
                     </div>
                     <div className="stage-sub">{heroSub}{prefBadge ? ` · ${prefBadge}` : ""}</div>
@@ -7974,7 +8073,7 @@ function App() {
                   </div>
                 )}
                 {sessionActive && pinPadActive && (
-                  <p className="diagnostic" role="status">🔒 此画面受系统安全保护，无法镜像。请在手机上直接输入密码解锁，解锁后画面自动恢复。</p>
+                  <p className="diagnostic" role="status"><Glyph name="lock" /> 此画面受系统安全保护，无法镜像。请在手机上直接输入密码解锁，解锁后画面自动恢复。</p>
                 )}
                 {sessionActive && activeSessionList.some((item) => lockReports[item.serial]?.screen === "asleep") && (
                   <p className="diagnostic" role="status">有手机的屏幕已关闭：在镜像窗口上点右键即可直接点亮屏幕（scrcpy 内置手势），无需回到本窗口。</p>
@@ -8007,7 +8106,7 @@ function App() {
                         <span className={`status-dot ${owned ? "ready" : device.state}`} aria-hidden="true" />
                         <div>
                           <strong>
-                            {favorite && <span className="fav-star" aria-hidden="true">★ </span>}
+                            {favorite && <span className="fav-star" aria-hidden="true"><Glyph name="star" /></span>}
                             {displayLabels[device.serial] ?? device.label}
                             {badge && <span className="conn-badge inline">{badge}</span>}
                             {prefBadge && (
@@ -8031,7 +8130,7 @@ function App() {
                                 setNicknameDraft(deviceNicknames[key] ?? "");
                               }}
                             >
-                              ✎
+                              <Glyph name="edit" />
                             </button>
                           </strong>
                           {nicknameEditing === (device.physical_serial ?? device.serial) && (
@@ -8155,7 +8254,7 @@ function App() {
                     <button key={tool.view} className="tool-row" type="button" onClick={() => openView(tool.view)}>
                       <span className="tool-icon" aria-hidden="true"><NavIcon d={tool.icon} /></span>
                       <span className="grow"><span className="tool-name">{tool.title}</span><span className="tool-desc">{tool.hint}</span></span>
-                      <span className="arrow" aria-hidden="true">→</span>
+                      <span className="arrow" aria-hidden="true"><Glyph name="arrow-right" /></span>
                     </button>
                   ))}
                 </div>
@@ -8225,9 +8324,11 @@ function App() {
               </section>
             )}
           </section>
+          )}
 
           {/* -- 无线 -------------------------------------------------------- */}
-          <section className={`tab-panel ${tab === "wireless" ? "" : "panel-hidden"}`} aria-label="无线">
+          {tab === "wireless" && (
+          <section className="tab-panel" aria-label="无线">
             {/* X10-148：页标题已在上方页头（连接与授权），这里只保留说明行，去掉重复大标题。 */}
             {/* X10-203：连接页按 V4 原型 1:1 重构——条件横幅 + 双栏（左：单卡内
                 tabs/单面板；右：当前检测 + 排障入口）。配对/授权/常驻通道逻辑保持不变。 */}
@@ -8356,7 +8457,7 @@ function App() {
                             {qrProgress ? qrPairingStageCopy[qrProgress.stage] ?? qrProgress.stage : "等待手机扫码"}
                             {qrProgress?.detail ? ` · ${qrProgress.detail}` : ""}
                           </p>
-                          <p className="capability-pending">手机路径：设置 → 开发者选项 → 无线调试 → 使用二维码配对设备。二维码一次有效，可随时取消。</p>
+                          <p className="capability-pending">手机路径：设置 / 开发者选项 / 无线调试 / 使用二维码配对设备。二维码一次有效，可随时取消。</p>
                           <button className="btn btn-secondary" type="button" onClick={() => void stopQrPairing()}>取消</button>
                         </div>
                       )}
@@ -8482,7 +8583,7 @@ function App() {
                 </section>
                 <section className="card connect-side-card">
                   <h3>仍然连不上？</h3>
-                  <p className="connect-side-hint">按“线缆 → USB 调试 → 手机授权 → 驱动 / 网络”的顺序排查，避免重复重装。</p>
+                  <p className="connect-side-hint">按“线缆 / USB 调试 / 手机授权 / 驱动 / 网络”的顺序排查，避免重复重装。</p>
                   <button className="btn btn-secondary connect-help-btn" type="button" onClick={() => { setExpandedKbIds(new Set(["kb-safety"])); openView("help"); }}>
                     打开连接排障指南
                     <NavIcon d="M5 12h14M13 6l6 6-6 6" />
@@ -8491,9 +8592,11 @@ function App() {
               </aside>
             </div>
           </section>
+          )}
 
           {/* -- 设置 -------------------------------------------------------- */}
-          <section className={`tab-panel ${tab === "settings" ? "" : "panel-hidden"}`} aria-label="设置">
+          {tab === "settings" && (
+          <section className="tab-panel" aria-label="设置">
             {/* X10-157：页头说明行按预览移除（预览页头只有标题+副标题），说明由各组卡身承载。 */}
 
             {/* X10-144：左侧二级分组导航 + 右侧原设置卡。7 组对应原 7 块内容，
@@ -8515,7 +8618,8 @@ function App() {
                 ))}
               </nav>
               <div className="settings-content">
-            <section id="settings-panel-appearance" className={`settings-card theme-settings${settingsGroup === "appearance" ? "" : " panel-hidden"}`} aria-labelledby="theme-settings-title">
+            {settingsGroup === "appearance" && (
+            <section id="settings-panel-appearance" className="settings-card theme-settings" aria-labelledby="theme-settings-title">
               {/* X10-157：卡头对齐预览——只一行标题；说明合并为卡底单条 hint。 */}
               <header className="settings-card-head">
                 <div><h2 id="theme-settings-title">外观主题</h2><p>即时预览并只保存到本机；五套主题均使用同一组语义颜色。</p></div>
@@ -8536,8 +8640,10 @@ function App() {
               </div>
               <p className="setting-note">只改变这台电脑上的 MirrorDock 界面；连接、镜像、文件与授权完全不受影响。主题偏好只保存在本机浏览器存储中，不上传、不需要账号。当前：{themeMeta(uiTheme).label}。</p>
             </section>
+            )}
 
-            <section id="settings-panel-general" className={`settings-card${settingsGroup === "general" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "general" && (
+            <section id="settings-panel-general" className="settings-card">
               <header className="settings-card-head">
                 <div><h2>通用</h2><p>语言、登录启动、菜单栏行为与断线恢复；修改立即保存。</p></div>
               </header>
@@ -8590,8 +8696,10 @@ function App() {
                 {generalNotice && <p className="setting-note apply-notice" role="status">{generalNotice}</p>}
               </div>
             </section>
+            )}
 
-            <section id="settings-panel-mirror" className={`settings-card${settingsGroup === "mirror" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "mirror" && (
+            <section id="settings-panel-mirror" className="settings-card">
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——标题 + badge，会话提示由按钮语义承载。 */}
                 <div><h2>镜像窗口 <span className="badge neutral">{sessionActive ? "会话中修改需重启镜像窗口" : "开始镜像时生效"}</span></h2><p>画质、音频、输入、摄像头、桌面模式与快捷键修饰键；不支持的组合会由后端拒绝。</p></div>
@@ -8769,18 +8877,19 @@ function App() {
                       { value: "rctrl", label: "右 Ctrl" },
                       { value: "lalt", label: "左 Alt" },
                       { value: "ralt", label: "右 Alt" },
-                      { value: "lsuper", label: "左 Super（Win / ⌘）" },
+                      { value: "lsuper", label: "左 Super（Win / Cmd）" },
                       { value: "rsuper", label: "右 Super" },
                     ]}
                     onChange={(next) => updateOptions({...options, shortcut_mod: next || null})}
                   />
                 </div>
-                <p className="setting-note">窗口内建快捷键：+H 主屏幕、+B 返回、+S 最近任务、+N 通知栏、+P 电源、+O 熄屏（镜像继续）、+↑/↓ 音量、+F 全屏、+Q 退出。</p>
+                <p className="setting-note">窗口内建快捷键：+H 主屏幕、+B 返回、+S 最近任务、+N 通知栏、+P 电源、+O 熄屏（镜像继续）、+上/下 音量、+F 全屏、+Q 退出。</p>
                 <p className="setting-note">受保护内容（支付、密码页）系统会屏蔽为黑屏；会话进行中的全局快捷键（无需切回本窗口）可在下方「全局快捷键」中自定义。</p>
                 {sessionActive && <p className="setting-note">镜像窗口形态在启动时确定，运行中修改需重启窗口，画面会短暂中断。</p>}
                 {applyNotice && <p className="setting-note apply-notice" role="status">{applyNotice}</p>}
               </div>
             </section>
+            )}
 
             {/* X10-72：桌面模式是设备级能力，独立成卡。旧实现把它塞在「镜像窗口」
                 全局设置里，只在多会话时给一个设备下拉，单设备场景下读写落到全局 —
@@ -8789,7 +8898,8 @@ function App() {
                 ② 明确显示"下面两项属于哪台设备"
                 ③ 设备列表每行直接显示该设备当前的桌面模式状态，点行即切换编辑对象
                 ④ 只有在一台设备都没有时，才回落全局默认并如实写明。 */}
-            <section id="settings-panel-desktop" className={`settings-card${settingsGroup === "desktop" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "desktop" && (
+            <section id="settings-panel-desktop" className="settings-card">
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——标题 + badge「每设备独立」。 */}
                 <div><h2>按设备设置 · 桌面模式 <span className="badge neutral">每设备独立</span></h2><p>选择一台设备后单独配置虚拟屏与启动应用；没有设备时才编辑全局默认。</p></div>
@@ -8899,8 +9009,10 @@ function App() {
                 )}
               </div>
             </section>
+            )}
 
-            <section id="settings-panel-shortcuts" className={`settings-card${settingsGroup === "shortcuts" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "shortcuts" && (
+            <section id="settings-panel-shortcuts" className="settings-card">
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——标题 + 卡头恢复默认按钮。 */}
                 <div><h2>全局快捷键</h2><p>镜像窗口持有焦点时也可使用；至少包含一个修饰键和一个普通键。</p></div>
@@ -8914,12 +9026,14 @@ function App() {
                 <label className="shortcut-row"><span>轮换方向</span><input value={shortcuts.rotate} onChange={e => updateShortcuts({ ...shortcuts, rotate: e.target.value })} placeholder="CommandOrControl+Alt+D" autoComplete="off" spellCheck={false} /></label>
               </div>
               {(!isValidShortcut(shortcuts.screenshot) || !isValidShortcut(shortcuts.record) || !isValidShortcut(shortcuts.rotate)) && (
-                <p className="setting-note" role="alert">格式无效：至少一个修饰键（Ctrl/Alt/⌘ 等）加一个普通键。无效的组合不会生效。</p>
+                <p className="setting-note" role="alert">格式无效：至少一个修饰键（Ctrl/Alt/Cmd 等）加一个普通键。无效的组合不会生效。</p>
               )}
               <p className="setting-note">格式：修饰键+按键，如 Ctrl+Alt+S。修改立即保存；镜像运行中会自动改用新组合，无需重启。</p>
             </section>
+            )}
 
-            <section id="settings-panel-license" className={`settings-card${settingsGroup === "license" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "license" && (
+            <section id="settings-panel-license" className="settings-card">
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——授权状态是真实动态信息，以 badge 承载（版本/许可证/到期一个不丢）。 */}
                 <div><h2>版本与授权 <span className="badge neutral">{editionLabel(entitlement?.edition)}{proEdition && entitlement?.key_id ? ` · ${entitlement.key_id} · ${expiryText(entitlement.expires_at)}` : ""}</span></h2><p>核心镜像、截图与文件传输保持免费；授权在本机离线校验，不需要账号。</p></div>
@@ -8949,9 +9063,11 @@ function App() {
                 {licenseError && <p className="diagnostic" role="alert">{licenseError}</p>}
               </div>
             </section>
+            )}
 
             {/* 关于：版本、开发者、许可与项目链接（X10-41）。 */}
-            <section id="settings-panel-about" className={`settings-card${settingsGroup === "about" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "about" && (
+            <section id="settings-panel-about" className="settings-card">
               <header className="settings-card-head">
                 {/* X10-157：卡头对齐预览——单行标题，版本等信息在卡身 setting-note。 */}
                 <div><h2>关于 MirrorDock</h2><p>版本、开源许可、隐私边界、项目链接与签名更新。</p></div>
@@ -8976,10 +9092,12 @@ function App() {
                 </div>
               </div>
             </section>
+            )}
 
             {/* X10-175：运行日志——诊断信息落本机日志文件，复现「功能失效」后导出定位。
                 隐私红线：日志只记运行诊断，不记画面/剪贴板/口令/令牌（前端 logging.ts 过滤）。 */}
-            <section id="settings-panel-logs" className={`settings-card${settingsGroup === "logs" ? "" : " panel-hidden"}`}>
+            {settingsGroup === "logs" && (
+            <section id="settings-panel-logs" className="settings-card">
               <header className="settings-card-head">
                 <div><h2>运行日志</h2><p>只记录诊断事件，不记录画面、剪贴板、输入口令或访问令牌。</p></div>
               </header>
@@ -9001,12 +9119,15 @@ function App() {
                 </div>
               </div>
             </section>
+            )}
               </div>
             </div>
           </section>
+          )}
 
           {/* -- 帮助 -------------------------------------------------------- */}
-          <section className={`tab-panel ${tab === "help" ? "" : "panel-hidden"}`} aria-label="帮助">
+          {tab === "help" && (
+          <section className="tab-panel" aria-label="帮助">
             <div className="help-search">
               <NavIcon d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35" />
               <input
@@ -9120,7 +9241,7 @@ function App() {
             </section>
             {visibleHelpArticles.length === 0 && visibleKnowledgeEntries.length === 0 && (
               <div className="empty state-empty">
-                <span className="empty-icon" aria-hidden="true">⌕</span>
+                <span className="empty-icon" aria-hidden="true"><Glyph name="search" /></span>
                 <h3>没有找到相关说明</h3>
                 <p>试试“授权”“无线”“截图”“通知”或“诊断”等关键词，也可以清除搜索后浏览全部主题。</p>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setHelpQuery("")}>清除搜索</button>
@@ -9160,6 +9281,7 @@ function App() {
             </section>
             {/* X10-159：原底部「隐私承诺」提示条移入上方功能说明知识库（kb-privacy）。 */}
           </section>
+          )}
           </>
           ) : (
             <AssistantViewPage view={view} sections={assistantSections(view)} filter={viewFilter} />
@@ -9276,7 +9398,7 @@ function App() {
                 ))}
               </ul>
               <div className="cmdk-foot" aria-hidden="true">
-                <span><kbd>↑↓</kbd> 选择</span>
+                <span><kbd><Glyph name="arrow-up" /><Glyph name="arrow-down" /></kbd> 选择</span>
                 <span><kbd>回车</kbd> 执行</span>
                 <span><kbd>Esc</kbd> 关闭</span>
                 <span style={{ marginInlineStart: "auto" }}>本地处理 · 无遥测</span>

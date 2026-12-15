@@ -265,6 +265,55 @@ describe("interface language", () => {
     expect(translateText("台")).toBe("devices");
   });
 
+  it("X10-221: 特殊符号收敛后的词典新键可翻译，旧键不再命中", () => {
+    // 句中箭头改 ASCII 斜杠后，新键必须仍能翻译成英文。
+    expect(translateText("手机 / 电脑")).toBe("Phone / computer");
+    expect(translateText("电脑 / 手机")).toBe("Computer / phone");
+    expect(
+      translateText("手机路径：设置 / 开发者选项 / 无线调试 / 使用二维码配对设备。二维码一次有效，可随时取消。"),
+    ).toBe(
+      "Phone path: Settings / Developer options / Wireless debugging / Pair devices using Wi-Fi. The QR is single-use and can be cancelled anytime.",
+    );
+    // 键位符号改 ASCII 词（Cmd / 上/下），tooltip 与设置说明同步。
+    expect(translateText("折叠侧栏 Cmd+B")).toBe("Collapse sidebar Cmd+B");
+    expect(translateText("左 Super（Win / Cmd）")).toBe("Left Super (Win / Cmd)");
+    expect(
+      translateText("格式无效：至少一个修饰键（Ctrl/Alt/Cmd 等）加一个普通键。无效的组合不会生效。"),
+    ).toBe(
+      "Invalid format: use at least one modifier (Ctrl/Alt/Cmd etc.) plus a regular key. Invalid combinations have no effect.",
+    );
+    // 安全锁定句去掉 🔒 前缀后，正文本身仍是词典键。
+    expect(
+      translateText("此画面受系统安全保护，无法镜像。请在手机上直接输入密码解锁，解锁后画面自动恢复。"),
+    ).toBe(
+      "This screen is protected by the system and cannot be mirrored. Unlock directly on the phone; the picture resumes automatically.",
+    );
+    // X10-221 第二批：帮助/品牌指引/知识库正文的箭头与星标文字化后，新键仍可翻译。
+    expect(
+      translateText("在手机「开发者选项 / 无线调试」里进入「使用配对码配对设备」，把屏幕上的 IP、端口和 6 位配对码填进 MirrorDock 的「无线」页完成配对。"),
+    ).toBe(
+      "On the phone, open Developer options / Wireless debugging / Pair devices with a pairing code, then enter the IP, port and 6-digit code into MirrorDock's Wireless page.",
+    );
+    expect(
+      translateText("常用设备可以收藏置顶：点设备卡或最近设备列表旁的星标（未收藏 / 已收藏），收藏过的设备会排在最近设备列表前面。收藏只影响这台电脑上的显示顺序，不会改变连接状态或手机上的调试授权；记录只保存在本机，再点一次即可取消。"),
+    ).toBe(
+      "Pin frequent devices with the star next to a device card or in the recent list (unfavorited / favorited). Favorites appear first; this only changes local display order, not connection state or debugging authorization. Records stay local; tap again to undo.",
+    );
+    expect(
+      translateText("设置 / 系统管理 / 关于手机 / 连点「软件版本号」7 次，回到「设置 / 系统管理」即可看到「开发者选项」。"),
+    ).toBe(
+      "Settings / System management / About phone / tap Software version 7 times, then find Developer options under Settings / System management.",
+    );
+    // 旧键已删除：含特殊符号的旧文案不再被精确命中，原样返回，防止留下陈旧词条。
+    expect(translateText("手机 → 电脑")).toBe("手机 → 电脑");
+    expect(translateText("折叠侧栏 ⌘B")).toBe("折叠侧栏 ⌘B");
+    expect(translateText("设置 → 通用")).toBe("设置 → 通用");
+    // 无渲染源的通知死词条已删除：用源码静态断言防复发（运行时断言会被引号归一化干扰）。
+    const here = dirname(fileURLToPath(import.meta.url));
+    const dictionarySource = readFileSync(join(here, "i18n.ts"), "utf8");
+    expect(dictionarySource).not.toContain("电脑端无法静默实现");
+  });
+
   it("INLINE/PHRASES contain no JS-template-polluted keys (X10-175 防回归)", () => {
     // X10-174 的候选提取曾把含 `${... ? "` 的 JS 模板代码段误当文案写进词典，
     // 成为永不匹配的死条目。此处静态断言防复发：词典键不得含 `${`。

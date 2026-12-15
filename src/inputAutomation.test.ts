@@ -89,7 +89,11 @@ describe("physical key capture", () => {
 
   it("renders_readable_labels_for_labels_and_letters", () => {
     expect(physicalKeyLabel("w")).toBe("W");
-    expect(physicalKeyLabel("ArrowUp")).toBe("↑");
+    // X10-221：方向键标签文字化，避免缺字字形触发字体回退 XPC。
+    expect(physicalKeyLabel("ArrowUp")).toBe("上");
+    expect(physicalKeyLabel("ArrowDown")).toBe("下");
+    expect(physicalKeyLabel("ArrowLeft")).toBe("左");
+    expect(physicalKeyLabel("ArrowRight")).toBe("右");
     expect(physicalKeyLabel("Space")).toBe("空格");
     expect(physicalKeyLabel("MediaKeys")).toBe("MediaKeys");
   });

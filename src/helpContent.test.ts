@@ -57,7 +57,8 @@ describe("helpContent", () => {
     expect(text).toContain("断线自动重连");
     expect(text).toContain("数据线");
     expect(text).toContain("无线");
-    expect(text).toContain("设置 → 通用");
+    // X10-221：路径分隔文字化（/ 替代 →），避免缺字字形触发字体回退 XPC。
+    expect(text).toContain("设置 / 通用");
   });
 
   it("tools_article_covers_drag_routing_and_send_zone_management", () => {

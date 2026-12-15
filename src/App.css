@@ -23,6 +23,11 @@ body { margin: 0; min-width: 320px; min-height: 100vh; }
 
 button { font: inherit; }
 
+/* X10-221：内联 SVG 字形替代 PingFang 缺字符号（→ ⌘ ⌕ ⌥ ✓ ★ ↑↓ ⚠ 🔒 ✎），
+   避免每次 layout 触发系统字体 XPC 回退（窗口在后台 Space 时该同步 XPC 可挂起主线程）。
+   1em 随字号缩放，currentColor 继承文字颜色；纯装饰由 Glyph 组件统一 aria-hidden。 */
+.glyph { display: inline-block; flex: none; width: 1em; height: 1em; vertical-align: -0.14em; }
+
 h1, h2, p { margin-top: 0; }
 h1 { margin-bottom: 8px; font-size: 24px; line-height: 1.25; letter-spacing: -.02em; }
 h2 { margin-bottom: 0; font-size: 19px; letter-spacing: -.01em; }

@@ -130,7 +130,8 @@ export function validateReplayScript(steps: ReplayStep[]): string | null {
 // ---------------------------------------------------------------------------
 
 const SPECIAL_KEY_LABELS: Record<string, string> = {
-  ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
+  // X10-221：方向键不用 ↑↓←→ 字形（PingFang SC 缺字会触发字体回退 XPC），用中文单字标签。
+  ArrowUp: "上", ArrowDown: "下", ArrowLeft: "左", ArrowRight: "右",
   Space: "空格", Enter: "回车", Escape: "Esc", Tab: "Tab", Backspace: "退格",
   ShiftLeft: "左Shift", ShiftRight: "右Shift", ControlLeft: "左Ctrl", ControlRight: "右Ctrl",
   AltLeft: "左Alt", AltRight: "右Alt",
@@ -175,7 +176,7 @@ export function describeAction(action: KeymapAction): string {
     case "tap":
       return `点击 (${action.x}, ${action.y})`;
     case "swipe":
-      return `滑动 (${action.x1}, ${action.y1}) → (${action.x2}, ${action.y2}) · ${action.duration}ms`;
+      return `滑动 (${action.x1}, ${action.y1}) 到 (${action.x2}, ${action.y2}) · ${action.duration}ms`;
   }
 }
 
@@ -183,7 +184,7 @@ export function describeStep(step: ReplayStep): string {
   const wait = step.waitMs > 0 ? `，前等 ${step.waitMs}ms` : "";
   if (step.kind === "key") return `按键 ${keycodeLabel(step.keycode)}${wait}`;
   if (step.kind === "tap") return `点击 (${step.x}, ${step.y})${wait}`;
-  return `滑动 (${step.x1}, ${step.y1}) → (${step.x2}, ${step.y2}) · ${step.duration}ms${wait}`;
+  return `滑动 (${step.x1}, ${step.y1}) 到 (${step.x2}, ${step.y2}) · ${step.duration}ms${wait}`;
 }
 
 // ---------------------------------------------------------------------------

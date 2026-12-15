@@ -18,7 +18,7 @@ export const brandGuides: BrandGuide[] = [
     key: "pixel",
     name: "Pixel / 原生 Android",
     match: ["Pixel"],
-    openDeveloperOptions: "设置 → 关于手机 → 连点「版本号」7 次，回到「设置 → 系统」即可看到「开发者选项」。",
+    openDeveloperOptions: "设置 / 关于手机 / 连点「版本号」7 次，回到「设置 / 系统」即可看到「开发者选项」。",
     usbDebugging: "在「开发者选项」中打开「USB 调试」。",
     wireless: "「开发者选项」内打开「无线调试」，按 MirrorDock 的无线连接引导填写配对码。",
     notes: [
@@ -29,7 +29,7 @@ export const brandGuides: BrandGuide[] = [
     key: "samsung",
     name: "三星 Samsung",
     match: ["Samsung", "Galaxy", "SM-"],
-    openDeveloperOptions: "设置 → 关于手机 → 软件信息 → 连点「编译编号」7 次，回到「设置」底部即可看到「开发者选项」。",
+    openDeveloperOptions: "设置 / 关于手机 / 软件信息 / 连点「编译编号」7 次，回到「设置」底部即可看到「开发者选项」。",
     usbDebugging: "在「开发者选项」中打开「USB 调试」。",
     wireless: "「开发者选项」内打开「无线调试」。",
     notes: [
@@ -40,7 +40,7 @@ export const brandGuides: BrandGuide[] = [
     key: "xiaomi",
     name: "小米 / Redmi",
     match: ["Xiaomi", "Redmi", "POCO", "小米", "红米"],
-    openDeveloperOptions: "设置 → 我的设备 → 全部参数信息 → 连点「OS 版本」（旧系统为「MIUI 版本」）7 次，回到「设置 → 更多设置」即可看到「开发者选项」。",
+    openDeveloperOptions: "设置 / 我的设备 / 全部参数信息 / 连点「OS 版本」（旧系统为「MIUI 版本」）7 次，回到「设置 / 更多设置」即可看到「开发者选项」。",
     usbDebugging: "在「开发者选项」中打开「USB 调试」。若要在镜像窗口里**控制**手机，还需要打开「USB 调试（安全设置）」——它需要登录小米账号且手机插着 SIM 卡，开启时手机会提示等待，属正常现象。",
     wireless: "「开发者选项」内打开「无线调试」。",
     notes: [
@@ -52,7 +52,7 @@ export const brandGuides: BrandGuide[] = [
     key: "oppo",
     name: "OPPO",
     match: ["OPPO", "realme", "真我"],
-    openDeveloperOptions: "设置 → 关于本机 → 版本信息 → 连点「版本号」7 次，回到「设置 → 其他设置」即可看到「开发者选项」。",
+    openDeveloperOptions: "设置 / 关于本机 / 版本信息 / 连点「版本号」7 次，回到「设置 / 其他设置」即可看到「开发者选项」。",
     usbDebugging: "在「开发者选项」中打开「USB 调试」。ColorOS 连接时可能要求登录账号并输入验证码，按手机提示操作即可。",
     wireless: "「开发者选项」内打开「无线调试」。",
     notes: [
@@ -63,7 +63,7 @@ export const brandGuides: BrandGuide[] = [
     key: "vivo",
     name: "vivo / iQOO",
     match: ["vivo", "iQOO"],
-    openDeveloperOptions: "设置 → 系统管理 → 关于手机 → 连点「软件版本号」7 次，回到「设置 → 系统管理」即可看到「开发者选项」。",
+    openDeveloperOptions: "设置 / 系统管理 / 关于手机 / 连点「软件版本号」7 次，回到「设置 / 系统管理」即可看到「开发者选项」。",
     usbDebugging: "在「开发者选项」中打开「USB 调试」。OriginOS 连接时可能要求输入验证码或登录 vivo 账号，按手机提示操作即可。",
     wireless: "「开发者选项」内打开「无线调试」。",
     notes: [
@@ -74,7 +74,7 @@ export const brandGuides: BrandGuide[] = [
     key: "oneplus",
     name: "一加 OnePlus",
     match: ["OnePlus", "一加"],
-    openDeveloperOptions: "设置 → 关于本机 → 版本信息 → 连点「版本号」7 次，回到「设置 → 系统设置」（旧系统为「其他设置」）即可看到「开发者选项」。",
+    openDeveloperOptions: "设置 / 关于本机 / 版本信息 / 连点「版本号」7 次，回到「设置 / 系统设置」（旧系统为「其他设置」）即可看到「开发者选项」。",
     usbDebugging: "在「开发者选项」中打开「USB 调试」。较新版本的 ColorOS 机制与 OPPO 相同，可能要求登录账号并输入验证码。",
     wireless: "「开发者选项」内打开「无线调试」。",
     notes: [
