@@ -9387,10 +9387,12 @@ fn send_file_to_device(
 /// `com.android.browser`。scrcpy 不可用或失败时回退 `pm list packages -3`
 /// （应用名退化为包名）。读操作，不改变设备状态。
 #[tauri::command]
-fn list_device_apps(
-    runtimes: State<AppRuntimes>,
+async fn list_device_apps(
+    runtimes: State<'_, AppRuntimes>,
     serial: String,
 ) -> Result<Vec<DeviceApp>, AppError> {
+    // X10-223：进「应用管理」首屏命令，pm list packages + 多趟解析耗时明显。
+    // async 化后不再卡住主线程，页面先打开、应用列表晚到填充。
     list_device_apps_with(&runtimes, serial)
 }
 
@@ -9505,11 +9507,14 @@ fn device_performance(
 
 /// 读取设备存储分析（X10-169）：存储卷摘要 + 顶层目录占用。只读。
 #[tauri::command]
-fn storage_analysis(
-    runtimes: State<AppRuntimes>,
-    log: State<DiagnosticsLog>,
+async fn storage_analysis(
+    runtimes: State<'_, AppRuntimes>,
+    log: State<'_, DiagnosticsLog>,
     serial: String,
 ) -> Result<StorageAnalysis, AppError> {
+    // X10-223：改 async 后命令体跑在 tauri 工作线程（同 X10-89 模式）。`du -sh` 递归
+    // 统计公共存储可能耗时数秒，同步命令会阻塞主线程冻结整个 webview（进页卡顿 2s
+    // 的根因）；async 后前端点击即切页、先见骨架，数据晚到再填充。
     let result = storage_analysis_with(&runtimes, serial.clone());
     log.record_outcome("storage_analysis", result.as_ref().err(), &[&serial]);
     result
@@ -9518,11 +9523,13 @@ fn storage_analysis(
 /// 读取设备信息整页快照（X10-181）：一次读齐电源/存储、亮度/音量、性能、存储分析。
 /// 只读。进入「设备信息」页只调这一条，取代原来的 4 条并发命令。
 #[tauri::command]
-fn device_info_snapshot(
-    runtimes: State<AppRuntimes>,
-    log: State<DiagnosticsLog>,
+async fn device_info_snapshot(
+    runtimes: State<'_, AppRuntimes>,
+    log: State<'_, DiagnosticsLog>,
     serial: String,
 ) -> Result<DeviceInfoSnapshot, AppError> {
+    // X10-223：同上。快照内部串行等待多个 adb 子进程，async 化后只占工作线程，
+    // 不再卡住主线程与页面切换；前端骨架屏在数据返回前即可交互。
     let result = device_info_snapshot_with(&runtimes, serial.clone());
     log.record_outcome("info_snapshot", result.as_ref().err(), &[&serial]);
     result
@@ -10378,10 +10385,12 @@ fn is_package_like(token: &str) -> bool {
 
 /// 列出手机传输目录里的文件名，供用户挑选要取回的文件。
 #[tauri::command]
-fn list_device_files(
-    runtimes: State<AppRuntimes>,
+async fn list_device_files(
+    runtimes: State<'_, AppRuntimes>,
     serial: String,
 ) -> Result<Vec<String>, AppError> {
+    // X10-223：进「文件传输」首屏命令。async 化后 adb 列目录等待只占 tauri 工作线程，
+    // 不再阻塞主线程冻结 webview，前端可先切页显示骨架再填充。
     list_device_files_with(&runtimes, serial)
 }
 
@@ -10463,23 +10472,26 @@ fn fetch_device_gallery_file(
 
 /// 列出手机全机照片 / 视频（MediaStore，X10-161）。
 #[tauri::command]
-fn list_gallery_media(
-    runtimes: State<AppRuntimes>,
+async fn list_gallery_media(
+    runtimes: State<'_, AppRuntimes>,
     serial: String,
 ) -> Result<Vec<GalleryMedia>, AppError> {
+    // X10-223：进「相册」首屏命令，MediaStore 全机枚举可能耗时数百毫秒到数秒。
+    // async 化后阻塞移至工作线程，点击即切页、骨架先显、媒体晚到分批渲染。
     list_gallery_media_with(&runtimes, serial)
 }
 
 /// 从媒体库取回一张照片 / 一段视频（X10-161）。
 #[tauri::command]
-fn fetch_gallery_media(
+async fn fetch_gallery_media(
     app: AppHandle,
-    runtimes: State<AppRuntimes>,
-    log: State<DiagnosticsLog>,
+    runtimes: State<'_, AppRuntimes>,
+    log: State<'_, DiagnosticsLog>,
     serial: String,
     path: String,
     name: String,
 ) -> Result<TransferReceipt, AppError> {
+    // X10-223：adb 拉取媒体文件可能耗时数秒，async 化后等待期间不冻结界面。
     let mut directory = transfer_download_dir(&app)?;
     directory.push("相册");
     let result = fetch_gallery_media_with(&runtimes, &directory, serial.clone(), path, name.clone());
@@ -10491,16 +10503,18 @@ fn fetch_gallery_media(
 #[allow(non_snake_case)] // Tauri 命令参数与前端 mediaId 对齐。
 #[allow(clippy::too_many_arguments)] // Tauri 命令参数面，语义上属于一次预览请求。
 #[tauri::command]
-fn fetch_gallery_preview(
+async fn fetch_gallery_preview(
     app: AppHandle,
-    runtimes: State<AppRuntimes>,
-    log: State<DiagnosticsLog>,
+    runtimes: State<'_, AppRuntimes>,
+    log: State<'_, DiagnosticsLog>,
     serial: String,
     path: String,
     name: String,
     mediaId: String,
     kind: String,
 ) -> Result<GalleryPreview, AppError> {
+    // X10-223：缩略图在相册首屏后由懒加载批量触发，同步命令会形成第二波主线程卡顿；
+    // async 化后多张缩略图的 adb 拉取在工作线程并发排队，界面保持可交互。
     let result = fetch_gallery_preview_with(
         &app,
         &runtimes,
