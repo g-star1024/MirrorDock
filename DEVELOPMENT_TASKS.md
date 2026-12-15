@@ -2236,3 +2236,10 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **滚动哨兵真浏览器验证（补 jsdom 无法覆盖的原生 IO 时序）**：新增临时 Playwright 脚本（`/tmp/mirrordock-sentinel-verify.py` + 专用 IPC mock，不入仓），headless Chromium 访问 1420 dev server，注入 1 台 ready 设备 + 35 条相册媒体 + 65 个应用。16 项断言全过：原生 `IntersectionObserver` 存在；相册列表视图首屏恰好 28 行、哨兵文案「加载更多（还有 7 条）」、滚动 `.main-area` 到底后 311ms 内自动补齐 35 行且哨兵卸载；应用表首屏 60 行、badge「65 项」、哨兵「还有 5 项」、滚动后 1372ms 内补齐 65 行且哨兵卸载；两个清单 IPC 各只调用 1 次（追加纯前端切片、无重复请求）；全程无 pageerror、无 console error。证据：`/tmp/mirrordock-sentinel-verify/report.json` 与两张全页截图。
 - **收口验证**：vitest 全量 11 文件 **239/239 通过**（含本窗口扩写的方向键四键断言、helpContent 路径断言、i18n 新键正向/旧键负向/死词条源码静态断言）；`tsc --noEmit` 输出 TSC_OK；`pnpm build` main/overlay 双入口通过；`git diff --check` 无空白问题。
 - **仍未证（不标 ✅）**：字体 XPC 的真机缓解效果仍无实机采样复测，系统层根因未除；条件挂载后面板切换的视觉与滚动恢复未做真机验收；Rust 主线程同步命令隐患未动。上述各项需下次接真机时补证。
+
+## X10-222 v0.4.63-beta 发布执行（2026-12-15）
+- **版本同步**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 均为 `0.4.63`；新增 `docs/releases/v0.4.63-beta.md` 作为 Release 正文单一来源，历史发布说明不改写；伴侣 App 无 Android 侧改动（内部版本仍 0.3.2），CI 产物按桌面版本号命名为 `MirrorDock-companion-0.4.63.apk`。
+- **发布执行**：三提交推送 main——`15680c2` perf(ui) 字体 XPC 触发点清零与重页面窗口化（X10-221）、`e59a0c1` docs(release) 发版说明、`41e998e` chore(release) 版本号；annotated tag `v0.4.63-beta` 指向 `41e998e`，main 与 tag 均推送成功。
+- **CI 与 Release 核验**：tag 流水线 run `49505183076` 七作业全部 `completed/success`——验证（Rust 单测+前端构建）、伴侣 App APK、macOS-arm64、macOS-x64、linux-x64、windows-x64 打包、发布 GitHub Release；同 SHA 的 main 门禁 run `49505171652` 同样成功。Release `v0.4.63-beta` prerelease=true、draft=false，共 34 个资产（dmg×2、app.tar.gz×2 及 `.sig`、exe/msi、AppImage/deb/rpm 及 `.sig`、companion APK 4.30 MiB、latest.json、四平台 SBOM、SHA256SUMS 与 version-check 日志），全部非零，资产总 273,981,798 字节。
+- **更新清单核验**：updater 常驻分支 `latest.json` 版本为 `0.4.63`，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台条目齐全，URL 均指向本版对应产物（`.sig` 长度 428/436/440/444 与平台一致）。
+- **发布后边界**：本次按用户要求仅执行提交、打 tag 与发版，**未做本机 app 构建替换/安装**；未做安装包实机自动更新、签名公证或 Android 真机验收；字体 XPC 缓解效果、条件挂载面板切换的视觉与滚动恢复仍需下次接真机时补证（见上节「仍未证」）。
