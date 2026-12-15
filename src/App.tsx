@@ -811,20 +811,9 @@ function WorkspacePanel({
   );
 }
 
-// X10-169：存储分析顶层目录占用条宽度。以「所有已列目录字节和」为基准，
-// 避免与 df 的 used 口径不一致造成超过 100% 的条。
-export function dirFillPercent(analysis: StorageAnalysis, bytes: number) {
-  const dirs = analysis.top_dirs ?? [];
-  const sum = dirs.reduce((acc, dir) => acc + dir.bytes, 0);
-  if (sum <= 0) return 0;
-  const percent = (bytes / sum) * 100;
-  return Math.min(100, Math.max(2, percent));
-}
-
 // X10-180 存储分析环形图：把「顶层目录占用」渲染成 SVG 圆环（donut）。
 // 纯展示组件：输入 top_dirs（含 bytes），输出分段圆环 + 图例 + 中心摘要。
-// 分段以「所有已列目录字节和」为基准（与 dirFillPercent 口径一致），
-// 避免与 df 的 used 口径不一致造成圆环缺口或超圈。
+// 分段以「所有已列目录字节和」为基准，避免与 df 的 used 口径不一致造成圆环缺口或超圈。
 export const STORAGE_DONUT_PALETTE = [
   "var(--donut-1)", "var(--donut-2)", "var(--donut-3)", "var(--donut-4)",
   "var(--donut-5)", "var(--donut-6)", "var(--donut-7)", "var(--donut-8)",
@@ -2426,7 +2415,6 @@ function App() {
   const [storageAnalysis, setStorageAnalysis] = useState<StorageAnalysis | null>(null);
   const [storageSerial, setStorageSerial] = useState<string | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
-  const [storageToolsOpen, setStorageToolsOpen] = useState(true);
 
   async function loadStorageAnalysis(serial: string) {
     const generation = ++storageGenerationRef.current;
@@ -5613,32 +5601,19 @@ function App() {
             kind: "custom",
             children: (
               <WorkspacePanel
-                title="公共存储占用"
+                title="存储环形图与文件搜索"
                 hint="仅分析可访问的公共目录；比例以已列出的目录总字节为基准。"
                 actions={<button type="button" className="btn btn-secondary btn-sm" onClick={() => readySerial && void loadStorageAnalysis(readySerial)} disabled={storageBusy || !readySerial}>{storageBusy ? "分析中…" : "刷新分析"}</button>}
                 footer={<><span>总容量 {storageAnalysis?.total ?? "—"} · 已用 {storageAnalysis?.used ?? "—"} · 可用 {storageAnalysis?.free ?? "—"}</span><span className="spacer" /><span>{infoPerf.storageMs != null ? `本次分析 ${(infoPerf.storageMs / 1000).toFixed(1)}s` : "目录按需读取"}</span></>}
               >
+                  {/* X10-223：原独立的顶层目录占用条与环形图图例重复，已删除；目录大小/占比统一由环形图右侧图例承担。 */}
                   {storageAnalysis?.top_dirs?.length ? (
-                    <div className="storage-bars">
-                      {storageAnalysis.top_dirs.map((dir) => (
-                        <div className="storage-bar-row" key={dir.name}>
-                          <span className="storage-bar-name" title={dir.name}>{dir.name}</span>
-                          <div className="progress storage-bar-track" role="img" aria-label={`${dir.name} 占用 ${dir.human}，占已分析目录 ${Math.round(dirFillPercent(storageAnalysis, dir.bytes))}%`}>
-                            <i style={{ width: `${dirFillPercent(storageAnalysis, dir.bytes)}%` }} />
-                          </div>
-                          <span className="storage-bar-size mono">{dir.human}</span>
-                        </div>
-                      ))}
-                    </div>
+                    <StorageDonut analysis={storageAnalysis} />
                   ) : storageBusy ? (
-                    <div className="storage-bars" role="status"><p className="setting-desc">正在统计公共存储顶层目录…</p>{[0, 1, 2].map((i) => <Skeleton key={i} height={22} />)}</div>
+                    <div role="status"><p className="setting-desc">正在统计公共存储顶层目录…</p><Skeleton height={232} /></div>
                   ) : (
                     <div className="inline-empty"><strong>{readySerial ? "暂无目录分析数据" : "连接设备后读取存储"}</strong><span>{deviceControlError ?? "只显示真实返回的目录与大小，不生成示例占用。"}</span></div>
                   )}
-                  <details className="advanced-disclosure" open={storageToolsOpen} onToggle={(event) => setStorageToolsOpen(event.currentTarget.open)}>
-                    <summary>存储环形图与文件搜索</summary>
-                    <div className="advanced-disclosure-body">
-                  {storageAnalysis?.top_dirs?.length ? <StorageDonut analysis={storageAnalysis} /> : null}
                   <div className="phone-search-row">
                     <input
                       type="search"
@@ -5680,8 +5655,6 @@ function App() {
                       )}
                     </div>
                   )}
-                    </div>
-                  </details>
               </WorkspacePanel>
             ),
           },

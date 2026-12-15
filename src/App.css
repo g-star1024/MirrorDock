@@ -2867,9 +2867,6 @@ nav:first-child .nav-group-title { margin-top: 2px; }
 .workspace-panel-footer > span { min-width: 0; overflow-wrap: anywhere; }
 .inline-empty { display: grid; gap: 5px; padding: 22px 4px; color: var(--muted); font-size: 11.5px; }
 .inline-empty strong { color: var(--text); font-size: 13px; }
-.advanced-disclosure { margin-top: 16px; border-top: 1px solid var(--line); }
-.advanced-disclosure > summary { padding: 13px 1px 2px; color: var(--text-2); font-size: 11.5px; cursor: pointer; }
-.advanced-disclosure-body { padding-top: 10px; }
 
 .device-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin: 0; }
 .device-info-grid > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
@@ -2877,12 +2874,6 @@ nav:first-child .nav-group-title { margin-top: 2px; }
 .device-info-grid .device-info-wide { grid-column: 1 / -1; }
 .device-info-grid dt { color: var(--muted); font-size: 11px; }
 .device-info-grid dd { min-width: 0; margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
-.storage-bars { display: grid; gap: 4px; }
-.storage-bar-row { display: grid; grid-template-columns: 96px minmax(80px, 1fr) 76px; align-items: center; gap: 14px; min-height: 34px; }
-.storage-bar-name { overflow: hidden; color: var(--text-2); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
-.storage-bar-track { height: 6px; margin: 0; }
-.storage-bar-track i { background: var(--accent); }
-.storage-bar-size { color: var(--muted); font-size: 10.5px; text-align: right; }
 .device-control-grid { margin-top: 0 !important; }
 
 .mirror-stage { min-height: 340px; }
@@ -3131,7 +3122,7 @@ nav:first-child .nav-group-title { margin-top: 2px; }
 [data-view="install"] .table-wrap { border: 1px solid var(--line); border-radius: 8px; }
 [data-view="install"] .install-empty { margin-bottom: 16px; }
 /* 原型 .progress：4px 发丝进度条，宽度按真实状态映射，不伪造百分比。
-   规则限定在 install 视图，避免影响存储分析页既有的 .progress.storage-bar-track。 */
+   规则限定在 install 视图，避免影响其他视图既有的 .progress 用法。 */
 [data-view="install"] .progress { height: 4px; width: 100px; background: var(--line); border-radius: 4px; overflow: hidden; }
 [data-view="install"] .progress > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .3s ease; }
 /* installing 态后端无进度回调：用不定态滑动条表达「进行中」，而不是假百分比。 */
@@ -3177,7 +3168,6 @@ nav:first-child .nav-group-title { margin-top: 2px; }
   .workspace-panel-footer { flex-wrap: wrap; padding: 10px 14px; }
   .workspace-panel-footer .spacer { display: none; }
   .device-info-grid > div { grid-template-columns: 92px minmax(0, 1fr); gap: 9px; }
-  .storage-bar-row { grid-template-columns: 74px minmax(60px, 1fr) 64px; gap: 9px; }
   .mirror-stage { min-height: 0; }
   .mirror-stage .phone-wrap { display: none; }
   .mirror-params .setting-row { display: grid; grid-template-columns: 1fr; gap: 4px; }

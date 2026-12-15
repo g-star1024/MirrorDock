@@ -2665,8 +2665,9 @@ describe("storage & file search (X10-169)", () => {
     withStorageDevice();
     await openInfo();
 
-    expect(await screen.findByRole("heading", { name: "公共存储占用" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "存储环形图与文件搜索" })).toBeInTheDocument();
     // X10-183：顶层目录占用来自独立 storage_analysis（du 已移出快照）。
+    // X10-223：占用条列表已删除，目录名/大小改由环形图图例承载，断言保持有效。
     await waitFor(() => {
       const call = invokeMock.mock.calls.find(([cmd]) => cmd === "storage_analysis");
       expect(call?.[1]).toMatchObject({ serial: "phone" });
@@ -2687,7 +2688,7 @@ describe("storage & file search (X10-169)", () => {
     });
     await openInfo();
 
-    await screen.findByRole("heading", { name: "公共存储占用" });
+    await screen.findByRole("heading", { name: "存储环形图与文件搜索" });
     const input = await screen.findByRole("searchbox", { name: "手机文件搜索" });
     fireEvent.change(input, { target: { value: "report" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
@@ -2705,7 +2706,7 @@ describe("storage & file search (X10-169)", () => {
     });
     await openInfo();
 
-    await screen.findByRole("heading", { name: "公共存储占用" });
+    await screen.findByRole("heading", { name: "存储环形图与文件搜索" });
     const input = await screen.findByRole("searchbox", { name: "手机文件搜索" });
     fireEvent.change(input, { target: { value: "nothing" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
