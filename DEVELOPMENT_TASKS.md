@@ -2243,3 +2243,13 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **CI 与 Release 核验**：tag 流水线 run `49505183076` 七作业全部 `completed/success`——验证（Rust 单测+前端构建）、伴侣 App APK、macOS-arm64、macOS-x64、linux-x64、windows-x64 打包、发布 GitHub Release；同 SHA 的 main 门禁 run `49505171652` 同样成功。Release `v0.4.63-beta` prerelease=true、draft=false，共 34 个资产（dmg×2、app.tar.gz×2 及 `.sig`、exe/msi、AppImage/deb/rpm 及 `.sig`、companion APK 4.30 MiB、latest.json、四平台 SBOM、SHA256SUMS 与 version-check 日志），全部非零，资产总 273,981,798 字节。
 - **更新清单核验**：updater 常驻分支 `latest.json` 版本为 `0.4.63`，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台条目齐全，URL 均指向本版对应产物（`.sig` 长度 428/436/440/444 与平台一致）。
 - **发布后边界**：本次按用户要求仅执行提交、打 tag 与发版，**未做本机 app 构建替换/安装**；未做安装包实机自动更新、签名公证或 Android 真机验收；字体 XPC 缓解效果、条件挂载面板切换的视觉与滚动恢复仍需下次接真机时补证（见上节「仍未证」）。
+
+### X10-222 续：v0.4.63-beta 本机构建安装与真机只读验收（2026-12-15 晚）
+
+- **本机构建（Intel x86_64 / macOS 14.8.1）**：`pnpm tauri build` 经 4m18s 完成，产物 `MirrorDock.app`（72.94 MiB）、`MirrorDock_0.4.63_x64.dmg`（30.77 MiB）、updater `MirrorDock.app.tar.gz`（31.31 MiB）齐全；末尾 updater `.sig` 因本机无 `TAURI_SIGNING_PRIVATE_KEY` 报错退出，与 X10-214 记录一致，属预期（本机包不走自动更新通道，CI Release 资产签名完整）。
+- **安装替换（用户已授权结束投屏）**：优雅退出 0.4.62 及其 scrcpy 会话（adb fork-server 守护保留），旧版备份到 `~/Documents/ChatGPT/MirrorDock-app-backups/MirrorDock-0.4.62.app`（回滚路径可用）；新 app 装入 `/Applications`，版本核验 0.4.63、quarantine 隔离属性已清除、内置 scrcpy 运行时 8 项齐全，`open` 启动成功（pid 8671）。
+- **真机只读连通**：红米 M2104K10AC（chopin，Android 13 / SDK 33，USB）`adb devices` 在线，只读查询 model/SDK/存储（107G 总量、46G 可用）正常；验收全程未对设备做任何写操作、未激活任何桌面窗口。
+- **启动日志**：`app_data_dir/logs/mirrordock.log` 启动后 30s 新增 6 行，全部为 info 级 `openView` 视图切换（用户手动操作），error/panic/fatal/fontd/xpc 关键字 **0 行**。
+- **字体 XPC 真机采样（同方法对照 0.4.62 基线）**：`sample <pid> -mayDie` 对 app 与 fontd（pid 598，与基线采样同一系统进程）分别采样——静止 10s 段两进程 `TGlobalFontRegistryImp`/`CopyFontForName` 匹配均为 **0**，追加 30s 段仍为 **0**；0.4.62 同方法基线（`/tmp/md-perf/sample-A~C.txt`）每段均有 2 处匹配。**同机同方法的静止场景由 2 降为 0，应用层触发点清零在真机得到验证**；但采样窗口未覆盖切页/打字的交互峰值（用户操作发生在采样窗口之外），不宣称全场景根治，系统层根因仍在。
+- **稳定性与崩溃**：60s 观察期进程持续存活，RSS 在 58.4–58.5 MB 平稳无增长；`~/Library/Logs/DiagnosticReports` 18:00 后无 MirrorDock 新崩溃报告。
+- **验收边界（不标 ✅）**：本次为后台只实验收，投屏首帧、通知读取、文件传输、APK 安装、面板切换视觉与滚动恢复等需 UI 交互的功能未覆盖，留待用户手动冒烟；交互峰值下的字体 XPC 表现待下次定向采样补证。证据留存 `/tmp/md-accept-0463/`（accept.log、sample-idle.txt、sample-fontd.txt、sample-interactive.txt、log-tail.txt）。
