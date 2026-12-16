@@ -1097,7 +1097,7 @@ const stateCopy: Record<DeviceState, { label: string; detail: string }> = {
 
 // X10-150：设备中心「常用工具」六宫格——全部是既存真实视图的跳转入口，没有假能力。
 const HOME_TOOLS: { view: AssistantViewKey; title: string; hint: string; icon: string; tone: string }[] = [
-  { view: "mirror", title: "镜像控制", hint: "画面、键鼠与画质", icon: "M8 5l11 7-11 7z", tone: "c1" },
+  { view: "mirror", title: "会话控制", hint: "开始结束、手机按键与窗口", icon: "M8 5l11 7-11 7z", tone: "c1" },
   { view: "files", title: "文件传输", hint: "手机发送区与双向互传", icon: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", tone: "c2" },
   { view: "apps", title: "应用管理", hint: "启动、导出与卸载", icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", tone: "c3" },
   { view: "album", title: "相册", hint: "按图片和视频取回", icon: "M4 5h16v14H4zM8 10l2 2 3-4 4 6H7z", tone: "c4" },
@@ -1300,6 +1300,11 @@ function App() {
   const [cmdkIndex, setCmdkIndex] = useState(0);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const [sessionDialogOpen, setSessionDialogOpen] = useState(false);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const [coverageQuery, setCoverageQuery] = useState("");
+  const sessionDialogRef = useRef<HTMLElement | null>(null);
+  const sessionTriggerRef = useRef<HTMLElement | null>(null);
   // X10-218：命令面板关闭后把焦点还给打开前持有焦点的元素。
   const cmdkLastActiveRef = useRef<HTMLElement | null>(null);
   // X10-218：统一确认对话框，替代三处 window.confirm（卸载应用 / 删手机文件 / 文件管理删除）。
@@ -1341,6 +1346,13 @@ function App() {
   const scrollViewRef = useRef<AssistantViewKey>(view);
 
   function openView(next: AssistantViewKey) {
+    // 镜像参数已在设置中心；镜像页只保留为会话弹层内容，不再占一级导航。
+    if (next === "mirror") {
+      sessionTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setSessionDialogOpen(true);
+      logEvent("info", "openView: mirror -> session dialog");
+      return;
+    }
     const scroll = mainScrollRef.current;
     if (next === view) {
       // 同一页面的重复点击只回到顶部，不清空用户正在使用的筛选条件。
@@ -1391,6 +1403,34 @@ function App() {
     window.addEventListener("keydown", onShellHotkey);
     return () => window.removeEventListener("keydown", onShellHotkey);
   }, []);
+
+  // 会话弹层：Esc 关闭、Tab 焦点约束；关闭后焦点回到触发按钮。
+  useEffect(() => {
+    if (!sessionDialogOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const dialog = sessionDialogRef.current;
+    const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    const initial = focusables().find((el) => el.getAttribute("aria-label") === "关闭会话控制") ?? focusables()[0];
+    initial?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setSessionDialogOpen(false); return; }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (!items.length) { event.preventDefault(); return; }
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      const trigger = sessionTriggerRef.current;
+      if (trigger?.isConnected) trigger.focus();
+      sessionTriggerRef.current = null;
+    };
+  }, [sessionDialogOpen]);
 
   // X10-218：命令面板关闭后把焦点还给触发元素；元素已卸载则不强行聚焦（回落 body）。
   useEffect(() => {
@@ -6177,17 +6217,9 @@ function App() {
                           >
                             {capturingKey ? "请按下任意键…" : capturedKey ? `物理键：${capturedKey.label}` : "捕获按键"}
                           </button>
-                          <select className="select" value={newActionKind} onChange={(event) => setNewActionKind(event.target.value as typeof newActionKind)} aria-label="注入动作类型">
-                            <option value="key">按键</option>
-                            <option value="tap">点击</option>
-                            <option value="swipe">滑动</option>
-                          </select>
+                          <AppSelect value={newActionKind} onChange={(next) => setNewActionKind(next as typeof newActionKind)} ariaLabel="注入动作类型" options={[{ value: "key", label: "按键" }, { value: "tap", label: "点击" }, { value: "swipe", label: "滑动" }]} />
                           {newActionKind === "key" && (
-                            <select className="select" value={newKeycode} onChange={(event) => setNewKeycode(event.target.value)} aria-label="Android 按键码">
-                              {INJECTABLE_KEYCODES.map((item) => (
-                                <option key={item.value} value={item.value}>{item.label}</option>
-                              ))}
-                            </select>
+                            <AppSelect value={newKeycode} onChange={setNewKeycode} ariaLabel="Android 按键码" options={INJECTABLE_KEYCODES.map((item) => ({ value: item.value, label: item.label }))} />
                           )}
                           {newActionKind === "tap" && (
                             <span className="detail-row">
@@ -6332,10 +6364,7 @@ function App() {
                     <input className="input grow" aria-label="计划名称" placeholder="计划名称" value={draftPlan.name} onChange={(e) => setDraftPlan({ ...draftPlan, name: e.target.value })} />
                     <input className="input" aria-label="开始时间" type="time" value={draftPlan.time} onChange={(e) => setDraftPlan({ ...draftPlan, time: e.target.value })} />
                     <input className="input" style={{ width: 88 }} aria-label="时长（分钟）" type="number" min={1} max={240} value={draftPlan.duration} onChange={(e) => setDraftPlan({ ...draftPlan, duration: e.target.value })} />
-                    <select className="select" aria-label="网络限制" value={draftPlan.network} onChange={(e) => setDraftPlan({ ...draftPlan, network: e.target.value as "wifi" | "any" })}>
-                      <option value="wifi">仅 Wi-Fi</option>
-                      <option value="any">不限制</option>
-                    </select>
+                    <AppSelect ariaLabel="网络限制" value={draftPlan.network} onChange={(next) => setDraftPlan({ ...draftPlan, network: next as "wifi" | "any" })} options={[{ value: "wifi", label: "仅 Wi-Fi" }, { value: "any", label: "不限制" }]} />
                     <button type="submit" className="btn btn-primary btn-sm">添加计划</button>
                   </form>
                   {planRunLog.length > 0 && (
@@ -6490,17 +6519,9 @@ function App() {
                           </div>
                         )) : <p className="hint">脚本还没有步骤；在下方添加动作。</p>}
                         <div className="detail-row">
-                          <select className="select" value={draftStepKind} onChange={(event) => setDraftStepKind(event.target.value as typeof draftStepKind)} aria-label="步骤类型">
-                            <option value="tap">点击</option>
-                            <option value="swipe">滑动</option>
-                            <option value="key">按键</option>
-                          </select>
+                          <AppSelect value={draftStepKind} onChange={(next) => setDraftStepKind(next as typeof draftStepKind)} ariaLabel="步骤类型" options={[{ value: "tap", label: "点击" }, { value: "swipe", label: "滑动" }, { value: "key", label: "按键" }]} />
                           {draftStepKind === "key" && (
-                            <select className="select" value={newKeycode} onChange={(event) => setNewKeycode(event.target.value)} aria-label="Android 按键码">
-                              {INJECTABLE_KEYCODES.map((item) => (
-                                <option key={item.value} value={item.value}>{item.label}</option>
-                              ))}
-                            </select>
+                            <AppSelect value={newKeycode} onChange={setNewKeycode} ariaLabel="Android 按键码" options={INJECTABLE_KEYCODES.map((item) => ({ value: item.value, label: item.label }))} />
                           )}
                           {draftStepKind === "tap" && (
                             <span className="detail-row">
@@ -7299,10 +7320,7 @@ function App() {
                       aria-label="搜索应用名或包名"
                     />
                   </label>
-                  <select className="select" value={appsSort} onChange={(event) => setAppsSort(event.target.value as "name" | "package")} aria-label="应用排序">
-                    <option value="name">按名称</option>
-                    <option value="package">按包名</option>
-                  </select>
+                  <AppSelect value={appsSort} onChange={(next) => setAppsSort(next as "name" | "package")} ariaLabel="应用排序" options={[{ value: "name", label: "按名称" }, { value: "package", label: "按包名" }]} />
                 </div>
                 {appsLoadError && filteredApps.length === 0 ? (
                   <div className="empty" role="alert">
@@ -7596,7 +7614,23 @@ function App() {
 
   // ⌘K 命令清单：19 个跳页 + 7 个真实动作（复用既有 invoke 函数，不新增假能力）。
   const cmdkCommands: { id: string; icon: ReactElement; label: string; hint: string; keywords: string; run: () => void }[] = [
-    ...(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).map((key) => ({
+    {
+      id: "coverage-index",
+      icon: <NavIcon d="M4 5h16M4 12h16M4 19h10" />,
+      label: "功能覆盖索引",
+      hint: "导航",
+      keywords: "全部功能 页面 索引 桌面模式 镜像设置",
+      run: () => setCoverageOpen(true),
+    },
+    {
+      id: "session-controls",
+      icon: assistantViewIcons.mirror,
+      label: "会话控制",
+      hint: "运行时",
+      keywords: "镜像 开始 结束 截图 录制 手机控制 窗口",
+      run: () => setSessionDialogOpen(true),
+    },
+    ...(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror").map((key) => ({
       id: `view-${key}`,
       icon: assistantViewIcons[key],
       label: ASSISTANT_VIEWS[key].title,
@@ -7695,6 +7729,8 @@ function App() {
           <kbd aria-hidden="true"><Glyph name="command" />K</kbd>
         </button>
         <div className="title-right">
+          <button type="button" className="btn btn-secondary btn-sm title-session-btn" onClick={() => openView("mirror")}>会话控制</button>
+          <button type="button" className="icon-btn title-coverage-btn" aria-label="功能覆盖索引" title="功能覆盖索引" onClick={() => setCoverageOpen(true)}><NavIcon d="M4 5h16M4 12h16M4 19h10" /></button>
           <span className="title-device-pill" title={topbarStatus}>
             <span className={`status-dot ${readyDevice ? "ready" : sessionActive ? "ready" : "idle"}`} aria-hidden="true" />
             <span>{currentDeviceLabel ?? topbarStatus}</span>
@@ -7747,9 +7783,9 @@ function App() {
               分组/顺序/图标与预览 NAV 一致（assistantViews.tsx ASSISTANT_GROUPS）。 */}
           <div className="side-scroll">
             {ASSISTANT_GROUPS.map((group) => (
-              <nav aria-label={group.name} key={group.name}>
+              <nav className="nav-group" aria-label={group.name} key={group.name}>
                 <div className="nav-group-title">{group.name}</div>
-                {group.ids.map((id) => (
+                {group.ids.filter((id) => id !== "mirror").map((id) => (
                   <button
                     key={id}
                     type="button"
@@ -7775,7 +7811,8 @@ function App() {
               className="icon-btn"
               type="button"
               aria-label={railCollapsed ? "展开侧栏" : "折叠侧栏"}
-              title="折叠侧栏 Cmd+B"
+              aria-expanded={!railCollapsed}
+              title={`${railCollapsed ? "展开侧栏" : "折叠侧栏"} Cmd+B`}
               onClick={() => {
                 logEvent("info", `sidebar collapse button clicked, current=${railCollapsed ? "collapsed" : "expanded"}`);
                 setRailCollapsed((collapsed) => !collapsed);
@@ -8214,6 +8251,19 @@ function App() {
                   视图入口）、最近任务（仅本会话真实操作，不持久化）、安全边界说明。 */}
             </section>
 
+            <section className="home-session-strip" aria-label="镜像会话状态">
+              <span className={`home-session-icon${sessionActive ? " live" : ""}`} aria-hidden="true"><NavIcon d="M8 5l11 7-11 7z" /></span>
+              <div className="home-session-copy">
+                <strong>{sessionActive ? "镜像会话进行中" : "当前没有进行中的镜像"}</strong>
+                <small>{sessionActive ? "可继续控制当前设备、截图录制或排列窗口。" : "开始后可控制手机、截图录制；画质与虚拟屏参数统一在设置中管理。"}</small>
+              </div>
+              <div className="home-session-actions">
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => openView("mirror")}>会话控制</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setSettingsGroup("mirror"); openView("settings"); }}>镜像设置</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => openView("multi")}>多设备</button>
+              </div>
+            </section>
+
             {/* X10-159：常用工具/最近任务移出连接卡成为独立模块（用户：这几块应是单独模块且有边距）；
                 安全边界说明移入帮助中心知识库，不再散落在页面底部。 */}
             <div className="home-grid home-extra">
@@ -8582,6 +8632,7 @@ function App() {
                     type="button"
                     className={`settings-nav-item${settingsGroup === group.key ? " active" : ""}`}
                     aria-current={settingsGroup === group.key ? "page" : undefined}
+                    aria-label={group.label}
                     aria-controls={`settings-panel-${group.key}`}
                     onClick={() => setSettingsGroup(group.key)}
                   >
@@ -9322,6 +9373,54 @@ function App() {
         </div>
         </div>
       </div>
+
+        {coverageOpen && (
+          <div className="session-dialog-mask" onClick={(event) => { if (event.target === event.currentTarget) setCoverageOpen(false); }}>
+            <section className="session-dialog coverage-dialog" role="dialog" aria-modal="true" aria-labelledby="coverage-title">
+              <header className="session-dialog-head">
+                <div><h2 id="coverage-title">功能覆盖索引</h2><p>从实际页面元数据生成；点击条目直达。这里不包含原型中尚未实现的建议新增能力。</p></div>
+                <span className="spacer" />
+                <button type="button" className="icon-btn" aria-label="关闭功能覆盖索引" onClick={() => setCoverageOpen(false)}>×</button>
+              </header>
+              <div className="coverage-body">
+                <input className="input coverage-search" value={coverageQuery} onChange={(event) => setCoverageQuery(event.target.value)} placeholder="搜索页面、说明或设置分组" aria-label="搜索功能覆盖" autoFocus />
+                <div className="coverage-grid">
+                  {(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror" && `${ASSISTANT_VIEWS[key].title} ${ASSISTANT_VIEWS[key].subtitle}`.toLowerCase().includes(coverageQuery.trim().toLowerCase())).map((key) => (
+                    <button type="button" key={key} className="coverage-item" onClick={() => { setCoverageOpen(false); openView(key); }}>
+                      <span className="ic" aria-hidden="true">{assistantViewIcons[key]}</span>
+                      <span><strong>{ASSISTANT_VIEWS[key].title}</strong><small>{ASSISTANT_VIEWS[key].subtitle}</small></span>
+                      <span className="coverage-go">→</span>
+                    </button>
+                  ))}
+                  {SETTINGS_GROUPS.filter((group) => `${group.label} ${group.note}`.toLowerCase().includes(coverageQuery.trim().toLowerCase())).map((group) => (
+                    <button type="button" key={group.key} className="coverage-item" onClick={() => { setCoverageOpen(false); setSettingsGroup(group.key); openView("settings"); }}>
+                      <span className="ic" aria-hidden="true"><NavIcon d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1H3v-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6V3h4v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.6 1h.09v4H21a1.7 1.7 0 0 0-1.6 1Z" /></span>
+                      <span><strong>设置 · {group.label}</strong><small>{group.note}；镜像参数与每设备桌面模式均在此配置</small></span>
+                      <span className="coverage-go">→</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="coverage-runtime"><strong>会话控制</strong><span>开始/结束、截图录制、手机按键、窗口和虚拟屏恢复动作，从顶栏「会话控制」进入。</span><button type="button" className="btn btn-secondary btn-sm" onClick={() => { setCoverageOpen(false); openView("mirror"); }}>打开会话控制</button></div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {sessionDialogOpen && (
+          <div className="session-dialog-mask" onClick={(event) => { if (event.target === event.currentTarget) setSessionDialogOpen(false); }}>
+            <section ref={sessionDialogRef} className="session-dialog" role="dialog" aria-modal="true" aria-labelledby="session-dialog-title">
+              <header className="session-dialog-head">
+                <div><h2 id="session-dialog-title">会话控制</h2><p>运行时操作集中在这里；关闭窗口不会结束镜像。画质、声音和虚拟屏参数请前往设置。</p></div>
+                <span className="spacer" />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setSettingsGroup("mirror"); setSessionDialogOpen(false); openView("settings"); }}>镜像设置</button>
+                <button type="button" className="icon-btn" aria-label="关闭会话控制" onClick={() => setSessionDialogOpen(false)}>×</button>
+              </header>
+              <div className="session-dialog-body">
+                <AssistantViewPage view="mirror" sections={assistantSections("mirror")} filter="" />
+              </div>
+            </section>
+          </div>
+        )}
 
         {/* ⌘K 命令面板：19 个跳页 + 7 个真实动作；无设备的动作跳连接页（如实降级）。 */}
         {cmdkOpen && (

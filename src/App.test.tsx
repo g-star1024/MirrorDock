@@ -666,6 +666,18 @@ describe("device nicknames (X10-88)", () => {
 });
 
 describe("App rendering", () => {
+  it("coverage_index_lists_real_views_and_jumps_to_desktop_settings", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "功能覆盖索引" }));
+    expect(await screen.findByRole("heading", { name: "功能覆盖索引" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^设置 ·/ })).toHaveLength(8);
+    const search = screen.getByRole("textbox", { name: "搜索功能覆盖" });
+    fireEvent.change(search, { target: { value: "桌面模式" } });
+    fireEvent.click(screen.getByRole("button", { name: /设置 · 设备与桌面模式/ }));
+    await screen.findByRole("heading", { name: "设置" });
+    expect(screen.getByRole("button", { name: /设备与桌面模式/ })).toHaveAttribute("aria-current", "page");
+  });
+
   it("persists_the_selected_ui_theme_without_touching_device_state", async () => {
     render(<App />);
     // 主题外壳不是设备状态机：没有设备时首页仍如实写空态，不伪造连接。
@@ -970,8 +982,8 @@ describe("App rendering", () => {
     // X10-153：侧栏改为重构预览结构（side-scroll 内多组静态导航），用侧栏 aside 作用域。
     const sidebar = screen.getByRole("complementary", { name: "主导航" });
 
-    // v2.5：顶栏模块 Tab 移除，直接从侧栏功能树跳到镜像控制。
-    fireEvent.click(within(sidebar).getByRole("button", { name: "镜像控制" }));
+    // 镜像一级页已取消：从设备中心打开会话弹层，原会话业务仍完整保留。
+    fireEvent.click(screen.getAllByRole("button", { name: "会话控制" })[0]);
     expect(await screen.findByRole("heading", { name: "会话参数" })).toBeInTheDocument();
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "投屏演示" }));
@@ -1662,10 +1674,10 @@ describe("shortcuts and rotation", () => {
     render(<App />);
     // X10-221：镜像窗口卡条件挂载，先进入对应分组。
     await openSettingsGroup(/镜像窗口/);
-    // X10-86 后是自绘下拉（button + 浮层），无原生 value；断言默认选中项文案。
-    const rotationSelect = await screen.findByRole("button", { name: /显示方向/ });
+    // 统一选择控件保留原生 select 的 value 与 change 语义，同时由 CSS 美化浮层。
+    const rotationSelect = await screen.findByRole("combobox", { name: /显示方向/ });
     // 「自动（跟随手机）」必须是默认选中项，锁定角度只能由用户显式选择。
-    expect(rotationSelect).toHaveTextContent("自动（跟随手机）");
+    expect(rotationSelect).toHaveValue("0");
   });
 });
 
@@ -2812,8 +2824,7 @@ describe("null-invoke regression: backend returning null must not blank the app"
     renderWithNulls(["mirror_sessions"]);
     // sessions.map 在组件体顶层执行，sessions=null 会击穿所有页面。
     expect(await screen.findByRole("heading", { name: "设备中心" })).toBeInTheDocument();
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "镜像控制" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "会话控制" })[0]);
     expect(await screen.findByRole("heading", { name: "会话参数" })).toBeInTheDocument();
   });
 
@@ -2844,7 +2855,7 @@ describe("null-invoke regression: backend returning null must not blank the app"
     expect(await screen.findByRole("heading", { name: "设备中心" })).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
-    fireEvent.click(within(sidebar).getByRole("button", { name: "镜像控制" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "会话控制" })[0]);
     expect(await screen.findByRole("heading", { name: "会话参数" })).toBeInTheDocument();
   });
 });

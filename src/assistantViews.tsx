@@ -35,7 +35,7 @@ export const ASSISTANT_MODULES: {
   view: AssistantViewKey;
 }[] = [
   { key: "device", label: "我的设备", group: "设备", view: "home" },
-  { key: "tools", label: "智能工具", group: "镜像与会话", view: "mirror" },
+  { key: "tools", label: "工具箱", group: "工具箱", view: "mirror" },
   { key: "content", label: "资料管理", group: "内容与传输", view: "files" },
   { key: "system", label: "系统", group: "系统", view: "notify" },
 ];
@@ -46,7 +46,7 @@ export const ASSISTANT_GROUPS: {
   openByDefault: boolean;
 }[] = [
   { name: "设备", ids: ["home", "connect", "info", "multi"], openByDefault: true },
-  { name: "镜像与会话", ids: ["mirror", "present", "keymap", "schedule", "replay"], openByDefault: true },
+  { name: "工具箱", ids: ["mirror", "present", "keymap", "schedule", "replay"], openByDefault: true },
   { name: "内容与传输", ids: ["files", "fileman", "shot", "record", "album", "install", "apps"], openByDefault: true },
   { name: "系统", ids: ["notify", "settings", "help", "pro"], openByDefault: true },
 ];

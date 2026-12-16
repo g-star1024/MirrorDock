@@ -18083,9 +18083,7 @@ mod tests {
 
         let calls = calls.lock().unwrap().clone();
         assert!(
-            calls.contains(&format!(
-                "mkdir phone /sdcard/Pictures/MirrorDock演示"
-            )),
+            calls.contains(&"mkdir phone /sdcard/Pictures/MirrorDock演示".to_string()),
             "必须先确保演示目录存在，实际调用：{calls:?}"
         );
         assert!(
@@ -18710,7 +18708,7 @@ mod tests {
         );
         assert!(!swipe_calls.is_empty(), "至少应有一段 swipe");
         assert!(
-            swipe_calls.len() <= MAX_STROKE_SEGMENTS - 1,
+            swipe_calls.len() < MAX_STROKE_SEGMENTS,
             "段数应不超上限：{}",
             swipe_calls.len()
         );
