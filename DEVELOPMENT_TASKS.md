@@ -2300,3 +2300,10 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **实测**：debug 包在 PixelTablet_API36（1080×2400/420dpi）验证：弹窗出现「扫码配对」「输入配对码」；点击扫码后系统相机权限正常，授权后 `ScanActivity` 为 topResumedActivity 且相机预览出现；手动配对输入框、外观 3 项、文件排序 4 项、权限体检 6 项均可见，logcat `FATAL EXCEPTION` 0。尚未验证真实电脑二维码解码与配对/TLS。
 - **版本**：companion `versionCode 21 / versionName 0.4.1`；桌面端版本、配对协议、隐私边界与 latest.json 不变。
 - **发布结果**：修复提交 `02e91cc`，annotated tag `companion-v0.4.1`（tag 对象 `b2cb038`）指向该 SHA。首次发版 run `49688773840` 因 Maven Central 大量 HTTP 429 在「Build companion APK」失败（非代码/签名问题），重跑失败作业后 success。Release <https://github.com/g-star1024/MirrorDock/releases/tag/companion-v0.4.1> 为非草稿 prerelease；APK 4,588,989 字节，SHA-256 `becbd44fc5a0076acccca2be0a1384ac729856f86151e853dc7f3388ef3dcfd8`，与 Release digest 和 `SHA256SUMS-companion.txt` 一致。apksigner 核验证书 DN/SHA-256 与 0.4.0 相同，可覆盖升级；官方 APK 在模拟器重装后弹窗两个操作项均可见、versionName=0.4.1、无 FATAL。APK 与校验清单已同步到 `MirrorDock-内部文档/companion-redesign/`。
+
+## X10-227 PC Aurora 工作台收口与 v0.4.65-beta（2026-12-17）
+
+- **范围**：依据 `MirrorDock-内部文档/pc-redesign/MirrorDock-PC-Aurora-全功能-v3.1.html`（界面标记 v3.2）与用户连续反馈，修复折叠侧栏变形、首页间距、导航/下拉字号和垂直居中；统一剩余原生 select 为 AppSelect；原「镜像与会话」导航组改名「工具箱」。镜像一级导航取消，镜像参数留在设置，桌面/虚拟屏配置留在设备与桌面模式设置，运行时镜像页复用为全局会话弹层。
+- **功能完整性**：保留全部既有 view key、业务处理与 Tauri 命令；新增从真实页面元数据生成的功能覆盖索引，可搜索直达 19 个页面和 8 个设置组。原型中建议新增的传输历史、输出扫描、通知保留期限、可选统计未伪装为已实现。
+- **验证证据**：前端 240 项测试通过（新增覆盖索引跳转用例），Rust 292 项测试通过，Clippy `-D warnings` 通过，tsc/build 通过；Chromium 全页面与 8 设置组巡检无错误/溢出/外网请求，响应式与折叠态通过，原型 74 项断言通过。REA 列出 ADB 设备为空并完成本地 CDP DOM/无障碍巡检；rust-anything 只做适用性分析，未做无依据的 Rust/WASM 重写。
+- **发布边界**：无可用真机/模拟器，真机冒烟未完成；用户明确选择先推送并打 beta tag，Release 保留待真机说明。gh token 401，SSH 推送可用；CI/Release/updater 待重新授权 gh 后核验，不能预先标记发布成功。
