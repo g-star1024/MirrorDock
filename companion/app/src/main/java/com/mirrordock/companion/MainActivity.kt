@@ -316,13 +316,26 @@ class MainActivity : AppCompatActivity() {
 
     fun showPairingDialog() {
         val items = if (isTv()) arrayOf("输入配对码") else arrayOf("扫码配对", "输入配对码")
+        // 不能同时 setMessage + setItems：AppCompat 的 AlertDialog 自定义面板与
+        // 列表共用 contentPanel，同时设置时列表会被整体挤出（0.4.0 真机实测）。
+        // 说明文案放进列表头部，保证两个入口始终可见。
+        val hint = Ui.text(this, "配对码用于建立一次性互信；不会写入日志。", 12.5f, R.color.text_secondary).apply {
+            setLineSpacing(0f, 1.3f)
+            setPadding(Ui.dp(this@MainActivity, 24), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 24), Ui.dp(this@MainActivity, 10))
+        }
         AlertDialog.Builder(this)
             .setTitle("连接电脑")
-            .setMessage("配对码用于建立一次性互信；不会写入日志。")
+            .setCustomTitle(Ui.vertical(this).apply {
+                addView(Ui.text(this@MainActivity, "连接电脑", 20f, R.color.text_primary, true).apply {
+                    setPadding(Ui.dp(this@MainActivity, 24), Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 24), Ui.dp(this@MainActivity, 2))
+                })
+                addView(hint)
+            })
             .setItems(items) { _, which ->
-                val index = if (isTv()) 1 else which
-                if (index == 0) requestCameraAndScan() else showManualPairDialog()
+                val index = if (isTv()) 0 else which
+                if (index == 0 && !isTv()) requestCameraAndScan() else showManualPairDialog()
             }
+            .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 

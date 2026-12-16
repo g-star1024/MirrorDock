@@ -2290,3 +2290,12 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **发版通道**：新增 `.github/workflows/companion-release.yml`，仅响应 `companion-v*`，校验 tag=versionName，复用 `COMPANION_KEYSTORE_BASE64`/`COMPANION_STORE_PASSWORD` 固定签名，gh CLI 直接创建正式 prerelease + APK/SHA256；不触发桌面 `v*` 四平台打包。`companion.yml` 的 push/PR 构建继续作为门禁。
 - **发布结果**：功能提交 `f1b0727` 已推 main；annotated tag `companion-v0.4.0` 指向该 SHA（tag 对象 `dcc7356`）。发版 run `49582843940` success，main 的 Companion `49582823252` 与 build `49582823185` 均 success。Release <https://github.com/g-star1024/MirrorDock/releases/tag/companion-v0.4.0> 为**非草稿 prerelease**，资产 `MirrorDock-companion-0.4.0.apk` 4,588,989 字节、`SHA256SUMS-companion.txt` 97 字节；APK SHA-256 `7aae2a6839ad9ab533819d76c3840b9cff921b90537ae041e130a6d30049b6e2`，与 CI 输出及 Release digest 一致；日志确认已注入固定签名密钥且 `BUILD SUCCESSFUL`。桌面端未打 `v*` tag、未发新版、latest.json 不变。
 - **边界（不标 ✅）**：未在用户红米真机与 Android 8–12 实机覆盖；真实电脑配对/TLS、通知授权与转发、MediaProjection 投屏、剪贴板、APK 安装器、失败 URI 重试需真机+电脑端联调；小屏 360dp 与 TV 仅按资源/布局约束实现，未逐台截图。CI Release 资产与覆盖安装以 tag 流水线结果为准。
+
+## X10-226 伴侣 App 0.4.1 热修复：恢复扫码/手动配对入口（2026-12-16）
+
+- **真机反馈与复现**：用户红米真机截图显示「连接电脑」弹窗只有标题与说明，没有「扫码配对 / 输入配对码」，因此无法进入扫码。模拟器安装同一 CI 0.4.0 APK 后复现，UI 树仅有标题与 message，确认不是红米独有或相机权限问题。
+- **根因**：`MainActivity.showPairingDialog()` 在同一个 AppCompat `AlertDialog.Builder` 链上同时调用 `setMessage()` 与 `setItems()`；message/content 与列表共用 `contentPanel`，列表被整体挤出。
+- **修复**：改用自定义标题（标题 + 原说明）配合 `setItems()`，并补「取消」；TV 仅保留手动输入的分支同步简化。其他 `setItems` / `setSingleChoiceItems` 已逐一核对，均未混用 message。
+- **防回归**：`verify-companion.py` 新增静态门禁，检测同一 Builder 链上 `setMessage` 与列表项混用。该门禁只防已知结构错误；本次另用模拟器 UI 树断言两个入口实际可见，避免「弹窗能打开但没有操作项」再次漏测。
+- **实测**：debug 包在 PixelTablet_API36（1080×2400/420dpi）验证：弹窗出现「扫码配对」「输入配对码」；点击扫码后系统相机权限正常，授权后 `ScanActivity` 为 topResumedActivity 且相机预览出现；手动配对输入框、外观 3 项、文件排序 4 项、权限体检 6 项均可见，logcat `FATAL EXCEPTION` 0。尚未验证真实电脑二维码解码与配对/TLS。
+- **版本**：companion `versionCode 21 / versionName 0.4.1`；桌面端版本、配对协议、隐私边界与 latest.json 不变。

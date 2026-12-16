@@ -175,6 +175,20 @@ for dp, _, fs in os.walk(JAVA):
                     f"minSdk 26 需先判 SDK_INT（否则运行期 NoSuchMethodError）"
                 )
 
+# 7.6) AlertDialog 同一 Builder 链上不能同时 setMessage 与列表项：
+#      AppCompat 的 message/content 与列表共用 contentPanel，同时设置时
+#      列表会被整体挤出。0.4.0 配对弹窗因此只剩说明、没有扫码入口。
+for match in re.finditer(r"AlertDialog\.Builder\([\s\S]*?\.show\(\)", code):
+    block = match.group(0)
+    if ".setMessage(" in block and any(
+        token in block for token in (".setItems(", ".setSingleChoiceItems(", ".setMultiChoiceItems(")
+    ):
+        line_no = code[: match.start()].count("\n") + 1
+        errors.append(
+            f"Kotlin:{line_no} AlertDialog 同时调用 setMessage 与列表项，"
+            f"列表可能被挤出；请改用 setTitle + 列表，或自定义标题/说明 View"
+        )
+
 # 8) 未被引用的 string（提示级）
 used_strings = set()
 for c in layouts.values():
