@@ -2307,3 +2307,4 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **功能完整性**：保留全部既有 view key、业务处理与 Tauri 命令；新增从真实页面元数据生成的功能覆盖索引，可搜索直达 19 个页面和 8 个设置组。原型中建议新增的传输历史、输出扫描、通知保留期限、可选统计未伪装为已实现。
 - **验证证据**：前端 240 项测试通过（新增覆盖索引跳转用例），Rust 292 项测试通过，Clippy `-D warnings` 通过，tsc/build 通过；Chromium 全页面与 8 设置组巡检无错误/溢出/外网请求，响应式与折叠态通过，原型 74 项断言通过。REA 列出 ADB 设备为空并完成本地 CDP DOM/无障碍巡检；rust-anything 只做适用性分析，未做无依据的 Rust/WASM 重写。
 - **发布边界**：无可用真机/模拟器，真机冒烟未完成；用户明确选择先推送并打 beta tag，Release 保留待真机说明。gh token 401，SSH 推送可用；CI/Release/updater 待重新授权 gh 后核验，不能预先标记发布成功。
+- **已推送（2026-12-17）**：功能提交 `59a7323`、发布说明 `76eadbe`、版本提交 `58df70a` 已推送 main；annotated tag 对象 `08260ee` 指向 `58df70a`，tag `v0.4.65-beta` 已推送。本地与 origin/main `0/0`。公开 API 查到 tag CI run `49858109660`、main run `49858088008`；main 验证 success。tag 验证作业 success（Rust/前端/构建/伴侣静态校验），伴侣 APK、Windows-x64、macOS-arm64、Linux-x64 均 success；macOS-x64 仍在构建（明显慢于其他平台，无失败步骤），Release 待全平台完成后创建。最终资产、latest.json 与 updater 签名待核验。
