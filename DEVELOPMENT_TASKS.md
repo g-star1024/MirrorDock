@@ -2337,3 +2337,16 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **0.4.66 发布与安装证据**：`e1c519b` 功能提交、`a961105` 版本提交；`main` 推送成功，annotated tag `v0.4.66-beta` 指向 `a961105`。Actions run `49976822648` 全流程 success，Release id `485854099`、34 个资产、prerelease=true；`latest.json` 为 0.4.66 且四平台签名存在。macOS x64 DMG SHA256 `7f6eb2ffce22491812c6d46422e981c12b96bced78a0957f5b87ec7dbef7f5ad`，挂载后 `Info.plist=0.4.66`、x86_64、scrcpy/adb 资源齐全。经用户同意正常退出 0.4.65 和真实 scrcpy 会话，备份至 `/tmp/MirrorDock-0.4.65-install-backup.app`，安装到 `/Applications` 并启动。AX/截图确认 `tauri://localhost/aurora.html`、真实 M2104K10AC、100% 电量/107G 存储、0.4.66 状态栏，无白屏。应用仍未 Apple 签名/公证。
 - **0.4.67 追加修正与发布证据**：实机文件页发现顶部“演示场景”和“传输记录 6”等固定计数。live 隐藏场景选择器，移除传输记录 6、工具箱 8、APK 队列 3；设计模式保持原稿。正式模式 11 视图与文件四分区扫描无示例文件/计数，243 项测试再次通过。修正提交 `8a6536e`，`main` 与 annotated tag `v0.4.67-beta` 均指向该提交，未移动既有标签。Actions run `49982342449` 全流程 success，GitHub Release 与 `latest.json`（0.4.67、darwin-x86_64 updater signature）公开。官方 macOS x64 DMG 共 18,349,866 字节，SHA256 `4f7b243fba56146d290674b99e751ff483882d0ad228f470ebeecc53b8048bc7`，与 `SHA256SUMS-macos-x64.txt` 一致；挂载核验 `CFBundleShortVersionString` / `CFBundleVersion=0.4.67`、x86_64、adb/scrcpy 资源齐全。正常退出 0.4.66 后备份至 `/tmp/MirrorDock-0.4.66-install-backup.app`，通过 `ditto` 覆盖 `/Applications/MirrorDock.app`、移除 quarantine 并启动，主进程 PID `96066`。
 - **0.4.67 实机验收**：AX 确认 `tauri://localhost/aurora.html`、状态栏与 legacy 均为 0.4.67；真实 M2104K10AC、电量/存储正常，应用清单实时读取 55 项。顶部“演示场景”不可见；文件“传输记录”无固定数字 6，工具箱无 8，APK 队列无 3。经 APK 队列说明页进入 `legacy.html#install`，版本 0.4.67，主导航及功能覆盖索引均无按键映射。未主动开始镜像、安装/卸载等真机操作，因此不宣称完整真机功能冒烟；应用仍未 Apple 签名/公证。0.4.66 Release 保留，但由 0.4.67 取代。
+
+## X10-231 固化 MirrorDock 项目发布技能（2026-12-17，完成）
+
+- **交付**：新增项目技能 `.trae/skills/mirrordock-release/SKILL.md` 与 `scripts/release_version.py`，覆盖发布边界、五处版本同步、测试/提交/tag、CI 与 API 限流恢复、Release/latest.json 核验、官方 DMG 哈希、备份覆盖安装及只读实机验收。明确已发布 tag 不得移动、同 tag Release 会被 workflow 清理、未签名/未公证和未完成的真机冒烟必须如实报告；不保存令牌或设备数据。
+- **验证**：`release_version.py check --expected 0.4.67` 通过；对 0.4.67 重复 `set` 全部 unchanged。临时副本模拟升级 9.8.7，五个目标均只产生一处版本差异，再次执行幂等；人为制造 9.8.6 不一致时检查返回 1。frontmatter、目录名、正文长度与 `git diff --check` 通过。仅新增技能与本条记录，未改应用版本、未提交或推送。
+
+## X10-232 清理正式界面设计说明与原型标注（2026-12-17，完成）
+
+- **范围**：Aurora live 隐藏顶部原型工具条、场景选择器和 `design-only` 说明；`coverage` / `review` 从导航与命令面板移除，直接访问时回到首页，`session` 原型弹窗不再由 live 动作打开。连接、设备、文件、应用、通知、工具、设置、帮助和 Toast 中的设计复盘、IA 迁移、代码依据、路线图、示例/虚拟数据、尚未接入/待真机验证及“不伪装/不伪造”等实现对比文案统一删除或改为当前功能说明。
+- **旧业务界面与发布面**：React 标题改为 `MIRRORDOCK PC`，“功能覆盖索引”更名为“全部功能”并保留真实导航；同步清理助手空态、截图录制、通知保留、存储/相册、多端与投屏说明，以及帮助/知识库中的开发状态措辞。`index.html`、`legacy.html` 和 Aurora 标题统一为 MirrorDock，主题“玻璃 Aurora”改为“玻璃光斑”。无正式源码引用且会被 Vite 从 `public/` 复制打包的旧整体重构预览已移至 `MirrorDock-内部文档/旧版整体重构预览.html`。
+- **保留边界**：`?design=1` 完整原型数据、顶部工具条、coverage/review 和设计说明继续保留；ADB/无线配对/通知权限、Pro 限制、隐私、错误原因、通知与传输保留边界、必要的空态及“未读取到缩略图时显示抽象占位”等用户说明未删除；投屏演示、演示材料和演示指南等真实功能名称保留。按键映射仍仅保留代码、方案数据和 `legacy.html#keymap` 开发直链。
+- **验证**：最终代码 `pnpm test` 通过（11 个文件、**243/243**），`pnpm build` 通过，`git diff --check` 通过。Playwright 在浏览器中扫描 Aurora live 的 9 个主视图、38 个默认/分区状态及命令面板/设置搜索，本轮设计元文案关键词 **0 命中**、无 `pageerror`；live 直接加载 `#review` / `#coverage` 均回到 `#home`，原型会话弹窗未打开；`?design=1` 的工具条、review 与 coverage 可用。重建后 `dist/preview.html` 不存在。
+- **交付边界**：上述为前端单元测试、构建和浏览器静态数据渲染核查，**不是真机功能冒烟，也未做安装包内逐页视觉验收**。未改 Rust/Tauri 命令、版本号（清理验证时仍为 0.4.67）、签名或公证；提交、发布与安装结果由后续发布记录补充。
