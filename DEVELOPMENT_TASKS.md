@@ -2310,3 +2310,28 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **已推送（2026-12-17）**：功能提交 `59a7323`、发布说明 `76eadbe`、版本提交 `58df70a` 已推送 main；annotated tag 对象 `08260ee` 指向 `58df70a`，tag `v0.4.65-beta` 已推送。后续进度文档 `9c93415` 也已推送，未移动 tag。main 验证 success；tag 验证、伴侣 APK、Windows-x64、macOS-arm64、Linux-x64 均 success。最终资产、latest.json 与 updater 签名待 Release 完成后核验。
 - **CI 异常与重跑**：首次 macOS-x64 作业 `153637114124` 运行约 55 分钟后 failure，注解明确为「hosted runner lost communication with the server」，不是编译/测试错误；Release 作业因此 skipped。已用有效凭据仅 rerun failed jobs（HTTP 201），第二次 Intel 作业 `153680974803` success；未改代码、未移动 tag。
 - **发布结果**：tag run `49858109660` 全作业 success，Release 作业 `153695629326` success。Release <https://github.com/g-star1024/MirrorDock/releases/tag/v0.4.65-beta> 为非草稿 prerelease，34 个资产全部非零且无 0.4.64 安装包，含四平台桌面安装包、伴侣 APK、SBOM/哈希与 latest.json。updater 常驻分支 `latest.json` version=0.4.65，darwin-aarch64/darwin-x86_64/linux-x86_64/windows-x86_64 四平台条目及签名齐全。**真机冒烟仍待完成，不标记验收 ✅；Apple 代码签名边界不变。**
+
+## X10-228 Aurora 信息架构与工作流重构（2026-12-17，进行中）
+
+- **复盘**：X10-227 实际只完成侧栏尺寸、字号、下拉、间距、会话弹层和覆盖索引等局部改造，没有迁移原型的主导航、页内标签、首页双栏、应用队列和截图录制组合；「74 项原型断言」验证的是原型自身，240 项生产测试主要证明旧业务未回归，不能作为新 UI 已完整落地的证据。因此 0.4.65 给用户的观感仍是旧 UI，不能追认成 Aurora 全功能重构。
+- **本轮结构落地**：默认侧栏收敛为设备中心、文件中心、应用与安装、通知中心、工具箱、设置、帮助与全功能索引；「全部功能」展开后保留 20 个真实旧视图。设备/文件/应用/工具使用真实 `view` 驱动的工作区标签，支持方向键；设置改为横向分组并支持别名搜索；帮助增加五类故障恢复入口。
+- **首页与工作流**：真实设备 Hero、设备切换、会话条、八宫格、最近任务、设备健康与隐私区；未知电量/容量继续显示「—」。文件中心组合发送取回、手机存储、相册和本次运行记录；应用中心组合已安装清单与 APK 队列；截图与录制页提供两个真实动作卡并保留下方真实输出；自动化保留按键/定时/回放三个子页。修复文件标签映射把「手机存储」误跳到相册的问题。
+- **视觉与适配**：默认主题改为 Aurora `e`，统一冷色表面、206px 侧栏、33px 胶囊标签、1440px 内容宽度和紧凑表格；深空主题、64px 折叠侧栏、1440/1280/1024/390px 已做浏览器检查，无页面级横向溢出。
+- **验证**：新增 Aurora 外壳/八宫格/标签、设置搜索和通知组合筛选测试；最终全量 11 个测试文件、243 项通过，`tsc --noEmit`、`pnpm build`、`git diff --check` 通过。19 个真实视图经覆盖索引直达无 page error；用临时 Tauri IPC mock 验证有设备 Hero 和 3 行应用清单，未连接或操作真实手机。Rust 代码与 Tauri 命令未改。
+- **尚未完成 / 不得冒充**：通知页已支持真实类型 + 应用组合筛选、清空、回复和 50 条保留开关，并明确按天清理/容量统计未启用；统一传输历史、历史截图/录像输出扫描、按天通知保留与容量可视化、可选使用统计仍是建议新增能力；真机镜像、文件、通知、安装、虚拟屏与多设备冒烟未做。本轮尚未提交、改版本、打 tag 或发布，不能覆盖已发布的 0.4.65。
+
+## X10-229 Aurora 原型同源入口：停止在旧 React 外壳上近似复刻（2026-12-17，进行中）
+
+- **根因与决策**：X10-228 仍在旧 React/App.css 布局系统内增加工作区结构，无法消除页头操作挤压、折叠侧栏留白和右侧卡片裁切。本轮不再继续叠加近似样式，而是把用户指定的 `MirrorDock-PC-Aurora-全功能-v3.1.html`（216081 bytes，页面标记 v3.2）完整保存为 `aurora.html`，直接复用原始 CSS、DOM、11 个主视图与设计交互；旧 React 完整业务界面移至 `legacy.html`，根 `index.html` 仅跳转 Aurora。Vite 构建保留 `main/aurora/legacy/overlay` 四个入口。
+- **1:1 视觉证据**：相同 Chromium、1440×1000、deviceScaleFactor=1、关闭动画与光标后，对原始 HTML `file://` 与 `aurora.html?design=1` 逐页截图并做 RGB 差异比较。`home/connect/info/files/apps/notify/tools/settings/help/coverage/review` **11/11 changedPixels=0、meanAbsDiff=0**。设计模式保留原稿演示数据与文案；1440/1280/1024/390px × 11 页共 44 个组合无页面级横向溢出、无非表格内容越界、无 page error。REA 通过独立 Chrome CDP `127.0.0.1:9223` 采集设计页 DOM/无障碍证据 `ev_86ebf3fa85966752b7b3586e79b9722b7719acc8a5386803f7333e4e577da5d9`；rust-anything 仅做 TS 适用性分析，未进行无依据的 Rust/WASM 重写。
+- **真实桥接（src/aurora.ts）**：非 `?design=1` 为 live。接入 `check_adb_devices`、`device_info_snapshot`、`list_device_apps`、`mirror_sessions`、`current_recording`、`companion_pairing_status`、`companion-notification`、截图、录制和镜像启停。录制显式传当前 `serial`；镜像启动复用从 `App.tsx` 抽出的共享 `readOptions()`（`src/sessionOptions.ts`），不再调用不存在的 `get_mirror_options`。设备切换清空旧快照与应用清单，防止跨设备串显；应用进入时按需读取并防重复请求。
+- **通知真实链路**：事件按 key/包名+时间+标题去重，最多 50 条；支持验证码识别与点击复制、回复参数 `{key,text}`、单条/全部清除 `{key?}`。只有后端返回 `sent=true` 才提示成功并移除本地记录；离线保留列表。用户开启 `mirrordock.notifyKeep` 后才恢复/写入本机通知历史。设备名、应用名/包名、通知标题/正文/key、存储目录均转义；模拟恶意 HTML 未生成元素或执行标记。
+- **正式数据隔离**：live 模式不显示原型演示手机、电量、存储、文件、相册、APK 队列、通知、无线地址、已配对手机、多设备会话、示例 PDF 和截图行。文件目录/相册/传输历史、APK 安装/卸载/导出、无线与伴侣配对、桌面虚拟屏、快捷键、通用/隐私设置、日志和更新等未完整迁移区域显示真实说明，并通过 `open-legacy` 跳到旧 React 对应真实 hash；不执行原型的“模拟成功”。外观主题、侧栏、导航、筛选、设计导出保留。
+- **验证**：`pnpm exec tsc --noEmit`、`pnpm vitest run --no-file-parallelism --reporter=dot`（11 文件 **243/243**）、`pnpm build`、`git diff --check` 均通过。临时 Tauri IPC mock 验证：真实设备 Hero 与快照、设备信息值、应用清单 `{serial}`、通知事件/回复/清除参数、文件/连接/多设备无演示行、卸载跳 legacy、动态文本转义。上述为前端与 IPC 契约测试，**不是真机冒烟**。
+- **交付边界**：未连接或操作未经授权真机；未改 Rust/Tauri 命令、配对协议、Pro 校验或数据库。已发布 0.4.65 的旧 UI 不包含本轮入口修复；后续发布与安装记录见 X10-230。
+
+## X10-230 隐藏按键映射并发布 v0.4.66-beta（2026-12-17，进行中）
+
+- **用户决定**：按键映射实用性不大，可删除或保留代码并隐藏前端入口。本轮选择后者：`HIDDEN_ASSISTANT_VIEWS` 统一控制 legacy 正常导航、命令面板、覆盖索引和会话按钮；帮助列表隐藏 `kb-keymap`。Aurora live 的会话按钮、进阶标签、命令面板和覆盖矩阵同步隐藏；设计模式 `?design=1` 保持原稿。`keymap` 视图组件、本机方案、导入导出、输入自动化测试及 `legacy.html#keymap` 开发直链保留。
+- **回归**：完整前端 **243/243** 通过，`tsc --noEmit`、`pnpm build`、`git diff --check` 通过。浏览器验证 Aurora live 进阶页无“按键映射”、命令面板搜索无结果、legacy 导航无入口、`#keymap` 直链仍显示“我的方案”；设计模式仍保留原入口。
+- **发布计划**：基础版本 `0.4.66`，tag `v0.4.66-beta`；版本文件为 `package.json`、`src-tauri/tauri.conf.json`、`Cargo.toml`、`Cargo.lock`。发布说明 `docs/releases/v0.4.66-beta.md`。本机为 Intel Mac，当前 `/Applications/MirrorDock.app` 为 0.4.65；待 CI Release 完成后下载 `MirrorDock_0.4.66_x64.dmg`，核验 SHA256 与包版本再安装。已有 tag 不移动。

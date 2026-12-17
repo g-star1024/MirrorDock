@@ -18,9 +18,9 @@ describe("ui theme preference", () => {
   });
 
   it("falls back to the default theme for missing or unknown values", () => {
-    expect(readUiTheme()).toBe("a");
+    expect(readUiTheme()).toBe("e");
     localStorage.setItem(UI_THEME_STORAGE_KEY, "unknown");
-    expect(readUiTheme()).toBe("a");
+    expect(readUiTheme()).toBe("e");
     expect(isUiThemeKey("d")).toBe(true);
     expect(isUiThemeKey("z")).toBe(false);
   });

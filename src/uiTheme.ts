@@ -1,5 +1,5 @@
 // 桌面端外观主题（X10-127）：只保存本机视觉偏好，不涉及云同步、账号或设备数据。
-// 默认跟随系统的浅色/深色倾向；用户一旦在设置里选定，就持久化到 localStorage。
+// X10-228：Aurora 工作区默认使用 e；用户一旦在设置里选定，就持久化到 localStorage。
 export type UiThemeKey = "a" | "b" | "c" | "d" | "e";
 
 export type UiThemeMeta = {
@@ -30,9 +30,9 @@ export function isUiThemeKey(value: unknown): value is UiThemeKey {
 export function readUiTheme(): UiThemeKey {
   try {
     const raw = localStorage.getItem(UI_THEME_STORAGE_KEY);
-    return isUiThemeKey(raw) ? raw : "a";
+    return isUiThemeKey(raw) ? raw : "e";
   } catch {
-    return "a";
+    return "e";
   }
 }
 

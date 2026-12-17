@@ -19,6 +19,9 @@ export type AssistantViewKey =
   | "files" | "fileman" | "shot" | "record" | "album" | "install" | "apps"
   | "notify" | "settings" | "help" | "pro";
 
+// 保留底层视图、持久化和 #keymap 开发直链，仅从正常入口隐藏。
+export const HIDDEN_ASSISTANT_VIEWS = new Set<AssistantViewKey>(["keymap"]);
+
 export type AssistantModuleKey = "device" | "tools" | "content" | "system";
 
 export type AssistantViewMeta = {

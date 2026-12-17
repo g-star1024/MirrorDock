@@ -3,6 +3,7 @@ import { AppSelect } from "./AppSelect";
 import {
   ASSISTANT_GROUPS,
   ASSISTANT_VIEWS,
+  HIDDEN_ASSISTANT_VIEWS,
   AssistantViewPage,
   type AssistantSection,
   type AssistantViewKey,
@@ -23,6 +24,7 @@ import { helpArticles } from "./helpContent";
 import { knowledgeEntries } from "./knowledgeBase";
 import { readLocale, useLocaleBridge, writeLocale, type Locale } from "./i18n";
 import { logEvent } from "./logging";
+import { defaultOptions, readOptions, type SessionOptions } from "./sessionOptions";
 import {
   UI_THEMES,
   applyUiTheme,
@@ -256,7 +258,7 @@ export type DeviceLockReport = {
   explanation: string;
   recovery: string;
 };
-type SessionOptions = { quality: "smooth" | "balanced" | "sharp"; fullscreen: boolean; always_on_top: boolean; rotation: number; keep_awake: boolean; record: boolean; clipboard_autosync: boolean; audio: boolean; mic_audio: boolean; shortcut_mod: string | null; show_touches: boolean; keyboard_uhid: boolean; read_only: boolean; max_fps: number | null; desktop_mode: boolean; desktop_app: string | null; camera_source: boolean };
+export type { SessionOptions } from "./sessionOptions";
 // 镜像窗口形态由启动参数决定，运行中无法改写：后端「应用新设置」= 结束旧窗口 + 按新设置重开。
 type SessionUpdate = { applied: boolean; note: string | null; session: MirrorSession };
 // 最近一次会话的录制文件。active 表示此刻进程是否仍在写这个文件。
@@ -432,8 +434,6 @@ const GALLERY_PLACEHOLDER_SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#eef2f7"/><text x="320" y="236" text-anchor="middle" font-size="18" fill="#8a94a6">无法预览</text><text x="320" y="266" text-anchor="middle" font-size="14" fill="#a6afbd">文件可能为空或已损坏</text></svg>'
   );
 
-const defaultOptions: SessionOptions = { quality: "balanced", fullscreen: false, always_on_top: false, rotation: 0, keep_awake: true, record: false, clipboard_autosync: true, audio: true, mic_audio: false, shortcut_mod: null, show_touches: false, keyboard_uhid: true, read_only: false, max_fps: null, desktop_mode: false, desktop_app: null, camera_source: false };
-
 // X10-187 投屏演示文稿：本机演示文件（图片/PDF）列表，只存本地路径，不上传。
 export type DeckSlide = { path: string; name: string };
 const DECK_STORAGE_KEY = "mirrordock.deckSlides";
@@ -481,35 +481,7 @@ export interface MirrorWindowView {
 export function sanitizeWindowLabel(serial: string): string {
   return serial.replace(/[^A-Za-z0-9_-]/g, "-");
 }
-export function readOptions(): SessionOptions {
-  try {
-    const value = JSON.parse(localStorage.getItem("mirrordock.sessionOptions") ?? "null");
-    if (value && ["smooth", "balanced", "sharp"].includes(value.quality) && [0,90,180,270].includes(value.rotation) && typeof value.fullscreen === "boolean" && typeof value.always_on_top === "boolean") {
-      // 旧版本没有 keep_awake / record / clipboard_autosync / audio 字段：按各自
-      // 默认值取向回填（唤醒开、录制关、剪贴板同步开、声音转发开）。
-      return {
-        quality: value.quality,
-        rotation: value.rotation,
-        fullscreen: value.fullscreen,
-        always_on_top: value.always_on_top,
-        keep_awake: typeof value.keep_awake === "boolean" ? value.keep_awake : true,
-        record: typeof value.record === "boolean" ? value.record : false,
-        clipboard_autosync: typeof value.clipboard_autosync === "boolean" ? value.clipboard_autosync : true,
-        audio: typeof value.audio === "boolean" ? value.audio : true,
-        mic_audio: typeof value.mic_audio === "boolean" ? value.mic_audio : false,
-        shortcut_mod: ["lctrl", "rctrl", "lalt", "ralt", "lsuper", "rsuper"].includes(value.shortcut_mod) ? value.shortcut_mod : null,
-        show_touches: typeof value.show_touches === "boolean" ? value.show_touches : false,
-        keyboard_uhid: typeof value.keyboard_uhid === "boolean" ? value.keyboard_uhid : true,
-        read_only: typeof value.read_only === "boolean" ? value.read_only : false,
-        max_fps: [24, 30, 60].includes(value.max_fps) ? value.max_fps : null,
-        desktop_mode: typeof value.desktop_mode === "boolean" ? value.desktop_mode : false,
-        desktop_app: typeof value.desktop_app === "string" && value.desktop_app.trim() ? value.desktop_app.trim() : null,
-        camera_source: typeof value.camera_source === "boolean" ? value.camera_source : false,
-      };
-    }
-  } catch { /* Invalid or unavailable local settings use defaults. */ }
-  return defaultOptions;
-}
+export { readOptions } from "./sessionOptions";
 
 // X10-71：桌面模式是设备级能力——多台设备不会都开桌面模式，「桌面模式开关 +
 // 虚拟屏启动的应用」按设备单独保存（localStorage），其余设置仍是全局一份。
@@ -1096,14 +1068,84 @@ const stateCopy: Record<DeviceState, { label: string; detail: string }> = {
 };
 
 // X10-150：设备中心「常用工具」六宫格——全部是既存真实视图的跳转入口，没有假能力。
-const HOME_TOOLS: { view: AssistantViewKey; title: string; hint: string; icon: string; tone: string }[] = [
-  { view: "mirror", title: "会话控制", hint: "开始结束、手机按键与窗口", icon: "M8 5l11 7-11 7z", tone: "c1" },
-  { view: "files", title: "文件传输", hint: "手机发送区与双向互传", icon: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", tone: "c2" },
-  { view: "apps", title: "应用管理", hint: "启动、导出与卸载", icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", tone: "c3" },
-  { view: "album", title: "相册", hint: "按图片和视频取回", icon: "M4 5h16v14H4zM8 10l2 2 3-4 4 6H7z", tone: "c4" },
+const HOME_TOOLS: { view: AssistantViewKey | "clipboard"; title: string; hint: string; icon: string; tone: string }[] = [
+  { view: "files", title: "文件传输", hint: "拖入或选择文件", icon: "M12 16V4m-4 4 4-4 4 4M5 20h14", tone: "c2" },
+  { view: "shot", title: "截图", hint: "保存到本机", icon: "M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z", tone: "c1" },
+  { view: "record", title: "录像", hint: "MP4 · 本机保存", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", tone: "c3" },
+  { view: "clipboard", title: "剪贴板", hint: "仅点击时读取或发送", icon: "M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8M8 16h5", tone: "c4" },
+  { view: "album", title: "相册", hint: "按日期浏览并取回", icon: "M4 5h16v14H4zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM4 17l5-5 4 4 3-3 4 4", tone: "c5" },
+  { view: "install", title: "批量安装", hint: "支持 APK 队列", icon: "M12 3v12M7 10l5 5 5-5M4 21h16", tone: "c6" },
+  { view: "apps", title: "应用管理", hint: "启动 / 导出 / 卸载", icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", tone: "c3" },
   { view: "notify", title: "通知中心", hint: "授权后实时镜像", icon: "M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4", tone: "c5" },
-  { view: "shot", title: "截图与录像", hint: "保存到本机，不自动上传", icon: "M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z", tone: "c6" },
 ];
+
+// Aurora v3.2：主导航只保留四个高频目的地；完整 20 个真实视图在「全部功能」
+// 与功能覆盖索引中仍可直达，不能因为信息架构合并而删除业务入口。
+const AURORA_NAV_GROUPS: { name: string; ids: AssistantViewKey[] }[] = [
+  { name: "工作区", ids: ["home", "files", "apps", "notify"] },
+  { name: "更多能力", ids: ["present"] },
+  { name: "系统", ids: ["settings", "help"] },
+];
+
+const AURORA_TOOL_VIEWS: AssistantViewKey[] = ["shot", "record", "present", "schedule", "replay", "multi", "mirror"];
+
+const AURORA_NAV_LABELS: Partial<Record<AssistantViewKey, string>> = {
+  home: "设备中心",
+  files: "文件中心",
+  apps: "应用与安装",
+  present: "工具箱",
+  help: "帮助与诊断",
+};
+
+type WorkspaceTabItem = { id: string; label: string; count?: number };
+
+function WorkspaceTabBar({
+  label,
+  items,
+  active,
+  onSelect,
+}: {
+  label: string;
+  items: WorkspaceTabItem[];
+  active: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div className="workspace-subnav" role="tablist" aria-label={label}>
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="tab"
+          className={`tab${active === item.id ? " active" : ""}`}
+          aria-selected={active === item.id}
+          tabIndex={active === item.id ? 0 : -1}
+          onClick={() => onSelect(item.id)}
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const tabs = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+            const index = tabs.indexOf(event.currentTarget);
+            const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+            tabs[next]?.focus();
+            tabs[next]?.click();
+          }}
+        >
+          {item.label}
+          {typeof item.count === "number" && <span className="tab-count">{item.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function auroraPrimaryView(view: AssistantViewKey): AssistantViewKey {
+  if (view === "connect" || view === "info" || view === "multi") return "home";
+  if (view === "fileman" || view === "album") return "files";
+  if (view === "install") return "apps";
+  if (["mirror", "present", "keymap", "schedule", "replay", "shot", "record"].includes(view)) return "present";
+  return view;
+}
 
 // X10-150：设备中心「最近任务」——本应用运行期间真实执行过的操作记录，
 // 只保留最近 8 条、不持久化。没有发生过的操作绝不会出现在这里。
@@ -1131,6 +1173,22 @@ const SETTINGS_GROUPS: { key: SettingsGroupKey; label: string; note: string; ico
   // X10-175：运行日志——诊断信息落本机日志文件，供复现「功能失效」后导出定位。
   { key: "logs", label: "运行日志", note: "诊断 / 导出", icon: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h4" },
 ];
+
+const SETTINGS_SEARCH_ALIASES: Record<SettingsGroupKey, string> = {
+  appearance: "主题 外观 深色 浅色 Aurora",
+  general: "开机 自启 托盘 Dock 关闭 重连 自动重连 截图目录 录像目录",
+  mirror: "音频 声音 麦克风 UHID 键盘 画质 帧率 编码 摄像头 触摸 只读 剪贴板 唤醒 全屏 置顶 录制",
+  desktop: "虚拟屏 桌面模式 启动应用 display 恢复桌面",
+  shortcuts: "快捷键 截图 录制 旋转 组合键",
+  license: "Pro 专业版 激活 许可证 离线 授权 到期 撤销",
+  about: "版本 更新 GitHub 官网 SBOM 许可 第三方",
+  logs: "日志 诊断 脱敏 导出 预览 错误",
+};
+
+function settingsGroupMatchesQuery(group: (typeof SETTINGS_GROUPS)[number], query: string) {
+  const needle = query.trim().toLowerCase();
+  return !needle || `${group.label} ${group.note} ${SETTINGS_SEARCH_ALIASES[group.key]}`.toLowerCase().includes(needle);
+}
 
 // 顶栏主题菜单的小色点：取各主题的签名色（重设计 v2.5）。
 const THEME_DOT: Record<UiThemeKey, string> = {
@@ -1280,7 +1338,12 @@ function App() {
   const [tab, setTab] = useState<TabKey>("home");
   // X10-128：爱思风格原型对齐后，真实导航以 19 个功能视图为准；
   // tab 只保留给仍使用原有完整面板的「连接 / 设置 / 帮助」等页面。
-  const [view, setView] = useState<AssistantViewKey>("home");
+  const [view, setView] = useState<AssistantViewKey>(() => {
+    // Aurora 的未迁移动作可跳到 /legacy.html#view；只接受已知真实视图。
+    if (!window.location.pathname.endsWith("legacy.html")) return "home";
+    const hash = window.location.hash.replace(/^#/, "") as AssistantViewKey;
+    return hash in ASSISTANT_VIEWS ? hash : "home";
+  });
   const [viewFilter, setViewFilter] = useState("");
   // X10-146：应用管理按预览在卡头提供名称 / 包名排序；只影响展示顺序。
   const [appsSort, setAppsSort] = useState<"name" | "package">("name");
@@ -1303,6 +1366,9 @@ function App() {
   const [sessionDialogOpen, setSessionDialogOpen] = useState(false);
   const [coverageOpen, setCoverageOpen] = useState(false);
   const [coverageQuery, setCoverageQuery] = useState("");
+  const [allToolsOpen, setAllToolsOpen] = useState(false);
+  const [settingsQuery, setSettingsQuery] = useState("");
+  const [fileTab, setFileTab] = useState<"transfer" | "files" | "album" | "activity">("transfer");
   const sessionDialogRef = useRef<HTMLElement | null>(null);
   const sessionTriggerRef = useRef<HTMLElement | null>(null);
   // X10-218：命令面板关闭后把焦点还给打开前持有焦点的元素。
@@ -1345,6 +1411,20 @@ function App() {
   const viewScrollPositions = useRef(new Map<AssistantViewKey, number>());
   const scrollViewRef = useRef<AssistantViewKey>(view);
 
+  useEffect(() => {
+    if (!window.location.pathname.endsWith("legacy.html")) return;
+    const applyHashView = () => {
+      const hash = window.location.hash.replace(/^#/, "") as AssistantViewKey;
+      if (!(hash in ASSISTANT_VIEWS)) return;
+      setCapturingKey(false);
+      setView(hash);
+      setViewFilter("");
+      setTab(tabForAssistantView(hash));
+    };
+    window.addEventListener("hashchange", applyHashView);
+    return () => window.removeEventListener("hashchange", applyHashView);
+  }, []);
+
   function openView(next: AssistantViewKey) {
     // 镜像参数已在设置中心；镜像页只保留为会话弹层内容，不再占一级导航。
     if (next === "mirror") {
@@ -1353,6 +1433,9 @@ function App() {
       logEvent("info", "openView: mirror -> session dialog");
       return;
     }
+    if (next === "files") setFileTab("transfer");
+    if (next === "fileman") setFileTab("files");
+    if (next === "album") setFileTab("album");
     const scroll = mainScrollRef.current;
     if (next === view) {
       // 同一页面的重复点击只回到顶部，不清空用户正在使用的筛选条件。
@@ -1367,6 +1450,9 @@ function App() {
     setView(next);
     setViewFilter("");
     setTab(tabForAssistantView(next));
+    if (window.location.pathname.endsWith("legacy.html")) {
+      window.history.replaceState(null, "", `#${next}`);
+    }
     logEvent("info", `openView: ${next}`);
   }
 
@@ -1685,6 +1771,7 @@ function App() {
     }
   });
   const [notifyFilter, setNotifyFilter] = useState<"all" | "code" | "reply">("all");
+  const [notifyAppFilter, setNotifyAppFilter] = useState("all");
   // X10-69 快捷回复：每条通知的草稿与发送状态（按通知 key 索引，仅内存）。
   const [notifReplyDrafts, setNotifReplyDrafts] = useState<Record<string, string>>({});
   const [notifReplyBusy, setNotifReplyBusy] = useState<string | null>(null);
@@ -5316,7 +5403,7 @@ function App() {
     !helpSearch || `${article.title} ${article.paragraphs.join(" ")}`.toLocaleLowerCase().includes(helpSearch),
   ), [helpSearch]);
   const visibleKnowledgeEntries = useMemo(() => knowledgeEntries.filter((entry) =>
-    !helpSearch || `${entry.title} ${entry.text} ${entry.view}`.toLocaleLowerCase().includes(helpSearch),
+    entry.id !== "kb-keymap" && (!helpSearch || `${entry.title} ${entry.text} ${entry.view}`.toLocaleLowerCase().includes(helpSearch)),
   ), [helpSearch]);
 
   useEffect(() => {
@@ -5356,7 +5443,38 @@ function App() {
   // X10-157：页头动作对齐预览 headerActions——按视图给出「样式 + 行为」，无动作的视图
   // 不渲染按钮（预览非 demo 态这些页头本来就没有按钮；对应功能都在卡头/卡脚/卡内保留）。
   function viewActionConfig(): { label: string; className: string; onClick: () => void; disabled?: boolean; secondary?: { label: string; onClick: () => void; size?: "sm" | "md"; icon?: string }; secondaryFirst?: boolean } | null {
+    if (["shot", "record"].includes(view)) {
+      return {
+        label: "输出目录", className: "btn btn-secondary",
+        onClick: () => void (view === "record" ? revealRecording() : revealCapture()),
+        disabled: view === "record" ? !recording : !screenshot,
+      };
+    }
+    if (view === "files" && fileTab !== "activity") {
+      return {
+        label: "发送文件到手机", className: "btn btn-primary",
+        onClick: () => { if (transferDeviceSerial) void sendFileTo(transferDeviceSerial); else openView("connect"); },
+        disabled: transferBusy,
+        secondary: {
+          label: "刷新", onClick: () => { if (transferDeviceSerial) void refreshDeviceFiles(transferDeviceSerial); },
+        },
+        secondaryFirst: false,
+      };
+    }
+    if (view === "apps") {
+      return {
+        label: "选择 APK", className: "btn btn-primary",
+        onClick: () => void pickApksBatch(), disabled: batchBusy,
+        secondary: { label: "重新读取清单", onClick: () => void refreshDeviceApps() },
+        secondaryFirst: false,
+      };
+    }
     switch (view) {
+      case "home":
+        return {
+          label: "添加设备", className: "btn btn-primary",
+          onClick: () => openView("connect"),
+        };
       case "connect":
         return { label: "重新检查", className: "btn btn-secondary", onClick: () => void refreshDevices() };
       case "settings":
@@ -5422,12 +5540,6 @@ function App() {
           label: "清空通知", className: "btn btn-danger",
           onClick: () => void clearNotifications(),
           disabled: phoneNotifications.length === 0,
-        };
-      case "apps":
-        return {
-          label: appsRefreshing ? "刷新中…" : "刷新清单", className: "btn btn-secondary",
-          onClick: () => void refreshDeviceApps(),
-          disabled: appsRefreshing || !appsTargetSerial,
         };
       case "files":
         // X10-208：对齐原型 filesPage 页头「刷新文件」（原卡脚按钮归位页头）。
@@ -5875,7 +5987,6 @@ function App() {
                       <button type="button" className="btn btn-secondary" disabled={!readyDevice || screenshotBusy} onClick={() => readyDevice && void captureScreen(readyDevice.serial)}>{screenshotBusy ? "截图处理中…" : "立即截图"}</button>
                       <button type="button" className="btn btn-secondary" disabled={recordingBusy} onClick={() => void toggleRecording()}>{recording?.active ? "结束录制" : "开始录制"}</button>
                       <button type="button" className="btn btn-secondary" onClick={() => { setSettingsGroup("shortcuts"); openView("settings"); }}>旋转快捷键 · {shortcuts.rotate.replace("CommandOrControl", isMac ? "Cmd" : "Ctrl").replace("Alt", isMac ? "Opt" : "Alt")}</button>
-                      <button type="button" className="btn btn-secondary" onClick={() => openView("keymap")}>打开按键映射</button>
                     </div>
                   </WorkspacePanel>
                   <div className="notice alert-warn mirror-protected-note"><span aria-hidden="true">◇</span><span>支付、密码和受 FLAG_SECURE 保护的页面可能显示黑屏，这是 Android 的安全限制，不代表连接失败。</span></div>
@@ -7417,7 +7528,9 @@ function App() {
         // X10-213：对齐原型 notifyPage——双空态（未连接 / 已连接无通知）+ section.surface
         // 通知列表（notify-item / notify-app / notify-content）+ 底部 setting-row 保留开关。
         const notifConnected = pairingStatus?.phase === "connected";
+        const notificationApps = Array.from(new Map(phoneNotifications.map((item) => [item.pkg || item.app, item.app || item.pkg])).entries());
         const visibleNotifications = phoneNotifications.filter((item) => {
+          if (notifyAppFilter !== "all" && (item.pkg || item.app) !== notifyAppFilter) return false;
           if (notifyFilter === "code") return Boolean(verificationCode(`${item.title} ${item.text}`));
           if (notifyFilter === "reply") return Boolean(item.replyable && item.key);
           return true;
@@ -7428,10 +7541,20 @@ function App() {
             children: (
               <>
                 {phoneNotifications.length > 0 && (
-                  <div className="assistant-chip-row notify-filter" role="group" aria-label="通知筛选">
-                    {([["all", "全部"], ["code", "验证码"], ["reply", "可回复"]] as const).map(([key, label]) => (
-                      <button key={key} type="button" className={`assistant-chip${notifyFilter === key ? " active" : ""}`} aria-pressed={notifyFilter === key} onClick={() => setNotifyFilter(key)}>{label}</button>
-                    ))}
+                  <div className="notify-filter-bar">
+                    <div className="assistant-chip-row notify-filter" role="group" aria-label="通知类型筛选">
+                      {([["all", "全部通知"], ["code", "验证码"], ["reply", "可回复"]] as const).map(([key, label]) => (
+                        <button key={key} type="button" className={`assistant-chip${notifyFilter === key ? " active" : ""}`} aria-pressed={notifyFilter === key} onClick={() => setNotifyFilter(key)}>{label}</button>
+                      ))}
+                    </div>
+                    <span className="spacer" />
+                    <AppSelect
+                      value={notifyAppFilter}
+                      onChange={setNotifyAppFilter}
+                      ariaLabel="按应用筛选通知"
+                      options={[{ value: "all", label: "全部应用" }, ...notificationApps.map(([value, label]) => ({ value: value || "unknown", label: label || value || "未知应用" }))]}
+                    />
+                    <span className="notify-visible-count">显示 {visibleNotifications.length} / {phoneNotifications.length}</span>
                   </div>
                 )}
                 {phoneNotifications.length === 0 ? (
@@ -7453,8 +7576,8 @@ function App() {
                   <div className="empty state-empty notify-empty surface">
                     <div className="empty-icon" aria-hidden="true"><NavIcon d="M6 9a6 6 0 1 1 12 0c0 5 2 5 2 6H4c0-1 2-1 2-6zM10 19h4" /></div>
                     <h3>当前筛选没有匹配的通知</h3>
-                    <p>{notifyFilter === "code" ? "当前通知中没有可安全识别的验证码。" : "当前没有支持快捷回复且带有效 key 的通知。"}</p>
-                    <button type="button" className="btn btn-secondary" onClick={() => setNotifyFilter("all")}>查看全部通知</button>
+                    <p>{notifyAppFilter !== "all" ? "当前应用与类型组合下没有通知，请清除应用筛选或切换类型。" : notifyFilter === "code" ? "当前通知中没有可安全识别的验证码。" : "当前没有支持快捷回复且带有效 key 的通知。"}</p>
+                    <button type="button" className="btn btn-secondary" onClick={() => { setNotifyFilter("all"); setNotifyAppFilter("all"); }}>查看全部通知</button>
                   </div>
                 ) : (
                   <section className="surface notify-surface" aria-live="polite">
@@ -7541,6 +7664,7 @@ function App() {
                     <input type="checkbox" aria-label="本机保留通知" checked={notifyKeep} onChange={() => toggleNotifyKeep()} />
                   </label>
                 </div>
+                <p className="hint notify-capacity-note">按天清理与磁盘容量统计尚未启用；当前仅执行最多 50 条的本机保留策略，不显示估算占用。</p>
               </>
             ),
           },
@@ -7630,7 +7754,7 @@ function App() {
       keywords: "镜像 开始 结束 截图 录制 手机控制 窗口",
       run: () => setSessionDialogOpen(true),
     },
-    ...(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror").map((key) => ({
+    ...(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror" && !HIDDEN_ASSISTANT_VIEWS.has(key)).map((key) => ({
       id: `view-${key}`,
       icon: assistantViewIcons[key],
       label: ASSISTANT_VIEWS[key].title,
@@ -7716,7 +7840,7 @@ function App() {
         {/* X10-153：标题栏按重构预览 1:1——brand-mark「MD」+ MirrorDock，无副标题；右侧为 pill + 图标按钮。 */}
         <div className="title-brand">
           <span className="brand-mark" aria-hidden="true">M</span>
-          <span className="brand-text"><strong>MirrorDock</strong><small>DEVICE WORKSPACE</small></span>
+          <span className="brand-text"><strong>MirrorDock</strong><small>AURORA WORKSPACE</small></span>
         </div>
         <button
           type="button"
@@ -7777,36 +7901,97 @@ function App() {
 
       <div className="workspace">
         <aside className="sidebar" aria-label="主导航">
-          {/* X10-153：侧栏按重构预览 1:1 复刻——side-scroll 内为静态分组标题 + 常显导航项。
-              移除设备树与可折叠分组（预览无此结构）；设备选择/动作已由「设备中心」主区
-              的设备卡与 Hero 卡承载（selectedSerial 缺省回退首个就绪设备）。
-              分组/顺序/图标与预览 NAV 一致（assistantViews.tsx ASSISTANT_GROUPS）。 */}
           <div className="side-scroll">
-            {ASSISTANT_GROUPS.map((group) => (
-              <nav className="nav-group" aria-label={group.name} key={group.name}>
-                <div className="nav-group-title">{group.name}</div>
-                {group.ids.filter((id) => id !== "mirror").map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={view === id ? "nav-item active" : "nav-item"}
-                    aria-current={view === id ? "page" : undefined}
-                    onClick={() => openView(id)}
-                    title={ASSISTANT_VIEWS[id].title}
-                  >
-                    <span className="ic" aria-hidden="true">{assistantViewIcons[id]}</span>
-                    <span className="nav-label">{ASSISTANT_VIEWS[id].title}</span>
-                    {id === "notify" && phoneNotifications.length > 0 && (
-                      <span className="nav-count" aria-label={`${phoneNotifications.length} 条通知`}>
-                        {phoneNotifications.length > 99 ? "99+" : phoneNotifications.length}
-                      </span>
-                    )}
-                  </button>
+            <button
+              type="button"
+              className={`nav-item aurora-all-tools-toggle${allToolsOpen ? " active" : ""}`}
+              aria-expanded={allToolsOpen}
+              onClick={() => setAllToolsOpen((open) => !open)}
+              title="全部功能"
+            >
+              <span className="ic" aria-hidden="true"><NavIcon d="M4 6h16M4 12h16M4 18h16" /></span>
+              <span className="nav-label">全部功能</span>
+              <span className="nav-chevron" aria-hidden="true">{allToolsOpen ? "−" : "+"}</span>
+            </button>
+            {allToolsOpen && (
+              <div className="aurora-all-tools">
+                {ASSISTANT_GROUPS.map((group) => (
+                  <nav className="nav-group" aria-label={group.name} key={group.name}>
+                    <div className="nav-group-title">{group.name}</div>
+                    {group.ids.filter((id) => id !== "mirror" && !HIDDEN_ASSISTANT_VIEWS.has(id)).map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={view === id ? "nav-item active" : "nav-item"}
+                        aria-current={view === id ? "page" : undefined}
+                        onClick={() => openView(id)}
+                        title={ASSISTANT_VIEWS[id].title}
+                      >
+                        <span className="ic" aria-hidden="true">{assistantViewIcons[id]}</span>
+                        <span className="nav-label">{ASSISTANT_VIEWS[id].title}</span>
+                        {id === "notify" && phoneNotifications.length > 0 && (
+                          <span className="nav-count" aria-label={`${phoneNotifications.length} 条通知`}>
+                            {phoneNotifications.length > 99 ? "99+" : phoneNotifications.length}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </nav>
                 ))}
+              </div>
+            )}
+            {!allToolsOpen && AURORA_NAV_GROUPS.map((group) => (
+              <nav className="nav-group aurora-primary-group" aria-label={group.name} key={group.name}>
+                <div className="nav-group-title">{group.name}</div>
+                {group.ids.map((id) => {
+                  const active = auroraPrimaryView(view) === id;
+                  const label = AURORA_NAV_LABELS[id] ?? ASSISTANT_VIEWS[id].title;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`nav-item${active ? " active" : ""}`}
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => openView(id)}
+                      title={label}
+                      aria-label={id === "present" ? `${label}，${AURORA_TOOL_VIEWS.length} 个工具` : undefined}
+                    >
+                      <span className="ic" aria-hidden="true">{assistantViewIcons[id]}</span>
+                      <span className="nav-label">{label}</span>
+                      {id === "present" && (
+                        <span className="nav-count" aria-hidden="true">{AURORA_TOOL_VIEWS.length}</span>
+                      )}
+                      {id === "notify" && phoneNotifications.length > 0 && (
+                        <span className="nav-count" aria-label={`${phoneNotifications.length} 条通知`}>
+                          {phoneNotifications.length > 99 ? "99+" : phoneNotifications.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </nav>
             ))}
+            {!allToolsOpen && (
+              <nav className="nav-group aurora-index-group" aria-label="功能索引">
+                <button type="button" className="nav-item" onClick={() => setCoverageOpen(true)} title="全功能索引">
+                  <span className="ic" aria-hidden="true"><NavIcon d="M4 5h16M4 12h16M4 19h10" /></span>
+                  <span className="nav-label">全功能索引</span>
+                </button>
+              </nav>
+            )}
           </div>
           <div className="side-foot">
+            {window.location.pathname.endsWith("legacy.html") && (
+              <button
+                className="icon-btn"
+                type="button"
+                aria-label="返回 Aurora 工作区"
+                title="返回 Aurora 工作区"
+                onClick={() => { window.location.href = `/aurora.html#${AURORA_TOOL_VIEWS.includes(view) ? "tools" : view}`; }}
+              >
+                <NavIcon d="M4 5h16v14H4zM9 5v14M13 9l3 3-3 3" />
+              </button>
+            )}
             <button
               className="icon-btn"
               type="button"
@@ -7846,8 +8031,8 @@ function App() {
 
         <div className="assistant-work-head">
           <div className="page-heading-copy">
-            <h1>{ASSISTANT_VIEWS[view].title}</h1>
-            <p>{ASSISTANT_VIEWS[view].subtitle}</p>
+            <h1>{view === "home" ? "设备中心" : ["files", "fileman", "album"].includes(view) ? "文件中心" : ["apps", "install"].includes(view) ? "应用与安装" : ["shot", "record", "present", "keymap", "schedule", "replay", "multi"].includes(view) ? "工具箱" : ASSISTANT_VIEWS[view].title}</h1>
+            <p>{view === "home" ? "连接设备、查看状态，并从常用操作开始。" : ["fileman", "album", "files"].includes(view) ? "双向传输、浏览手机存储与取回相册媒体。" : view === "install" || view === "apps" ? "安装 APK、管理已安装应用与查看安装结果。" : ["shot", "record", "present", "keymap", "schedule", "replay", "multi"].includes(view) ? "截图录制、投屏演示、输入自动化与多设备协作。" : ASSISTANT_VIEWS[view].subtitle}</p>
           </div>
           <div className="assistant-work-spacer" />
           {FILTERABLE_VIEWS.has(view) && (
@@ -7885,8 +8070,117 @@ function App() {
           })()}
         </div>
 
+        {view === "home" || view === "connect" || view === "info" ? (
+          <WorkspaceTabBar
+            label="设备工作区"
+            active={view}
+            onSelect={(id) => openView(id as AssistantViewKey)}
+            items={[
+              { id: "home", label: "我的设备" },
+              { id: "connect", label: "连接与授权" },
+              { id: "info", label: "设备详情 · 存储" },
+            ]}
+          />
+        ) : ["files", "fileman", "album"].includes(view) ? (
+          <WorkspaceTabBar
+            label="文件工作区"
+            active={fileTab === "activity" ? "activity" : view}
+            onSelect={(id) => {
+              if (id === "activity") { setFileTab("activity"); return; }
+              if (id === "fileman") { setFileTab("files"); openView("fileman"); return; }
+              setFileTab(id as "files" | "album");
+              openView(id as "files" | "album");
+            }}
+            items={[
+              { id: "files", label: "发送区与取回" },
+              { id: "fileman", label: "手机存储" },
+              { id: "album", label: "相册" },
+              { id: "activity", label: "本次操作", count: recentTasks.length },
+            ]}
+          />
+        ) : view === "apps" || view === "install" ? (
+          <WorkspaceTabBar
+            label="应用工作区"
+            active={view}
+            onSelect={(id) => openView(id as AssistantViewKey)}
+            items={[
+              { id: "apps", label: "已安装应用", count: filteredDeviceApps.length },
+              { id: "install", label: "APK 安装队列", count: batchApks.length },
+            ]}
+          />
+        ) : ["shot", "record", "present", "keymap", "schedule", "replay", "multi"].includes(view) ? (
+          <>
+            <WorkspaceTabBar
+              label="工具工作区"
+              active={["shot", "record"].includes(view) ? "capture" : ["keymap", "schedule", "replay"].includes(view) ? "automation" : view}
+              onSelect={(id) => {
+                if (id === "capture") openView(view === "record" ? "record" : "shot");
+                else if (id === "automation") openView(view === "schedule" || view === "replay" ? view : "schedule");
+                else openView(id as AssistantViewKey);
+              }}
+              items={[
+                { id: "capture", label: "截图与录制" },
+                { id: "present", label: "演示模式" },
+                { id: "automation", label: "进阶自动化 · 观察" },
+                { id: "multi", label: "多设备" },
+              ]}
+            />
+            {["shot", "record"].includes(view) && (
+              <WorkspaceTabBar
+                label="截图录制类型"
+                active={view}
+                onSelect={(id) => openView(id as AssistantViewKey)}
+                items={[{ id: "shot", label: "截图" }, { id: "record", label: "录像" }]}
+              />
+            )}
+            {["keymap", "schedule", "replay"].includes(view) && (
+              <WorkspaceTabBar
+                label="自动化工具"
+                active={view}
+                onSelect={(id) => openView(id as AssistantViewKey)}
+                items={[{ id: "schedule", label: "定时录制" }, { id: "replay", label: "操作回放" }]}
+              />
+            )}
+          </>
+        ) : null}
+
         <div className="content">
-          {isLegacyView ? (
+          {["shot", "record"].includes(view) && (
+            <div className="capture-overview">
+              <section className="capture-action-card">
+                <span className="capture-action-icon"><NavIcon d="M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" /></span>
+                <h2>截图</h2>
+                <p>通过 ADB 保存真实 PNG。这里只显示本次运行最新一张，历史文件请打开本机图片目录。</p>
+                <div className="action-row">
+                  <button type="button" className="btn btn-primary" onClick={() => { if (readyDevice) void captureScreen(readyDevice.serial); else openView("connect"); }} disabled={screenshotBusy}>{screenshotBusy ? "截图中…" : "立即截图"}</button>
+                  <button type="button" className="btn btn-secondary" onClick={() => void revealCapture()} disabled={!screenshot}>打开文件夹</button>
+                </div>
+              </section>
+              <section className="capture-action-card">
+                <span className="capture-action-icon"><NavIcon d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" /></span>
+                <h2>MP4 录制</h2>
+                <p>独立 scrcpy 录制进程，只显示本次运行最新一段；不虚构时长、大小或历史缩略图。</p>
+                <div className="action-row">
+                  <button type="button" className={`btn ${recording?.active ? "btn-danger" : "btn-primary"}`} onClick={() => void toggleRecording()} disabled={recordingBusy}>{recordingBusy ? "处理中…" : recording?.active ? "结束录制" : "开始录制"}</button>
+                  <button type="button" className="btn btn-secondary" onClick={() => void revealRecording()} disabled={!recording}>打开文件夹</button>
+                </div>
+              </section>
+            </div>
+          )}
+          {fileTab === "activity" && ["files", "fileman", "album"].includes(view) ? (
+            <section className="card aurora-activity-page" aria-label="本次文件与设备操作">
+              <div className="section-head">
+                <div><h2>本次操作</h2><p className="muted small">仅保留本次运行最近 8 条，不持久化；统一传输历史尚未上线。</p></div>
+                <span className="spacer" />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("files")}>返回传输</button>
+              </div>
+              {recentTasks.length === 0 ? <div className="empty state-empty"><h3>本次还没有操作记录</h3><p>完成截图、录制、安装或传输后，结果会显示在这里。</p></div> : (
+                <div className="activity-list">{recentTasks.map((task) => (
+                  <div className="activity" key={task.id}><span className={`activity-mark ${task.status === "active" ? "active" : task.status === "failed" ? "failed" : ""}`} aria-hidden="true" /><div><p>{task.title}</p><time>{task.time} · {task.status === "done" ? "已完成" : task.status === "failed" ? "失败" : "进行中"}</time></div></div>
+                ))}</div>
+              )}
+            </section>
+          ) : isLegacyView ? (
           <>
           {/* -- 连接（主页） ------------------------------------------------ */}
           {/* X10-221：四个连接页面板改为按当前 tab 条件挂载（原实现常驻 + panel-hidden），
@@ -8266,44 +8560,66 @@ function App() {
 
             {/* X10-159：常用工具/最近任务移出连接卡成为独立模块（用户：这几块应是单独模块且有边距）；
                 安全边界说明移入帮助中心知识库，不再散落在页面底部。 */}
-            <div className="home-grid home-extra">
-              <section className="home-tools-panel" aria-label="常用工具">
+            <div className="aurora-home-workgrid">
+              <section className="aurora-quick-section" aria-labelledby="quick-tools-title">
                 <div className="section-head">
-                  <h2>常用工具</h2>
-                  <div className="actions"><button className="btn btn-secondary btn-sm" type="button" onClick={() => openView("connect")}>连接设置</button></div>
+                  <h2 id="quick-tools-title">常用操作</h2>
+                  <span className="muted small">无需先进入多个页面</span>
+                  <span className="spacer" />
+                  <button className="text-button" type="button" onClick={() => setCoverageOpen(true)}>全部工具 →</button>
                 </div>
-                <div className="tool-list">
+                <div className="quick-grid">
                   {HOME_TOOLS.map((tool) => (
-                    <button key={tool.view} className="tool-row" type="button" onClick={() => openView(tool.view)}>
-                      <span className="tool-icon" aria-hidden="true"><NavIcon d={tool.icon} /></span>
-                      <span className="grow"><span className="tool-name">{tool.title}</span><span className="tool-desc">{tool.hint}</span></span>
-                      <span className="arrow" aria-hidden="true"><Glyph name="arrow-right" /></span>
+                    <button
+                      key={tool.view}
+                      type="button"
+                      className="quick-tile"
+                      onClick={() => {
+                        if (tool.view === "clipboard") { openView("files"); requestAnimationFrame(() => document.querySelector<HTMLElement>(".clipboard-surface")?.scrollIntoView({ behavior: "smooth", block: "center" })); }
+                        else openView(tool.view);
+                      }}
+                    >
+                      <span className={`quick-icon ${tool.tone}`} aria-hidden="true"><NavIcon d={tool.icon} /></span>
+                      <span className="quick-copy"><b>{tool.title}</b><small>{tool.hint}</small></span>
                     </button>
                   ))}
                 </div>
               </section>
-              <aside className="home-aside">
-                <section className="home-activity" aria-label="最近任务">
-                  <div className="section-head"><h2>最近任务</h2><span className="muted small">本次运行 · 不持久化</span></div>
-                  {recentTasks.length === 0 ? (
-                    <p className="home-empty-activity">本次运行还没有操作记录。截图、安装、录制完成后会显示在这里，只保留最近 8 条。</p>
-                  ) : recentTasks.map((task) => (
-                    <div className="activity" key={task.id}>
-                      <span className={`activity-mark ${task.status === "active" ? "active" : task.status === "failed" ? "failed" : ""}`} aria-hidden="true" />
-                      <div><p>{task.title}</p><time>{task.time} · {task.status === "done" ? "已完成" : task.status === "failed" ? "失败" : "进行中"}</time></div>
-                    </div>
-                  ))}
-                </section>
-                <section className="home-safety" aria-label="安全边界">
-                  <div className="section-head"><h2>安全边界</h2></div>
-                  <div className="privacy-line">
-                    <NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" />
-                    <span>无需账号。镜像、音频、剪贴板和文件传输仅在你主动操作时进行；受保护内容可能黑屏，不能绕过系统限制。</span>
+              <aside className="aurora-recent-panel" aria-labelledby="recent-tasks-title">
+                <div className="section-head"><h2 id="recent-tasks-title">最近任务</h2><span className="spacer" /><span className="muted small">本次运行</span></div>
+                {recentTasks.length === 0 ? (
+                  <div className="recent-empty"><span aria-hidden="true">◌</span><p>还没有操作记录</p><small>截图、取回相册或安装应用后，结果会显示在这里。</small></div>
+                ) : recentTasks.slice(0, 4).map((task) => (
+                  <div className="activity" key={task.id}>
+                    <span className={`activity-mark ${task.status === "active" ? "active" : task.status === "failed" ? "failed" : ""}`} aria-hidden="true" />
+                    <div><p>{task.title}</p><time>{task.time} · {task.status === "done" ? "已完成" : task.status === "failed" ? "失败" : "进行中"}</time></div>
                   </div>
-                  <button className="text-button home-safety-link" type="button" onClick={() => openView("help")}>查看权限与故障恢复</button>
-                </section>
+                ))}
+                <p className="recent-foot">不持久化，也不记录文件正文。</p>
               </aside>
             </div>
+            <section className="aurora-health-section" aria-labelledby="health-title">
+              <div className="section-head"><h2 id="health-title">设备健康</h2><span className="muted small">只显示系统与本机引擎的真实状态</span><span className="spacer" /><button className="text-button" type="button" onClick={() => openView("info")}>全部设备信息 →</button></div>
+              <div className="health-grid">
+                {[
+                  { label: "USB 调试与设备授权", value: readyDevice ? "设备已就绪，可镜像与管理文件" : "未检测到已授权设备", ok: Boolean(readyDevice), action: () => openView("connect"), actionLabel: "去检查" },
+                  { label: "镜像引擎", value: check ? (check.scrcpy_available ? "scrcpy 可用 · 固定哈希校验" : "scrcpy 尚未就绪") : "正在检查本机引擎", ok: check?.scrcpy_available ?? null, action: () => { setSettingsGroup("about"); openView("settings"); }, actionLabel: "查看" },
+                  { label: "通知使用权", value: phoneNotifications.length > 0 ? `本次已收到 ${phoneNotifications.length} 条通知` : "是否授权以手机端状态为准", ok: phoneNotifications.length > 0 ? true : null, action: () => openView("notify"), actionLabel: "去授权" },
+                  { label: "文件访问", value: readyDevice ? "进入文件中心读取真实目录" : "连接设备后读取", ok: null, action: () => openView("fileman"), actionLabel: "管理文件" },
+                ].map((item) => (
+                  <div className="health-row" key={item.label}>
+                    <span className={`health-state ${item.ok === true ? "ok" : item.ok === false ? "warn" : ""}`} aria-hidden="true" />
+                    <span className="grow"><b>{item.label}</b><small>{item.value}</small></span>
+                    <button type="button" className="text-button" onClick={item.action}>{item.actionLabel}</button>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="aurora-privacy-strip" aria-label="本地优先与隐私边界">
+              <NavIcon d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6ZM9 12l2 2 4-4" />
+              <div><h2>本地优先，边界清楚</h2><p>无需账号。画面、声音、剪贴板和文件仅在你主动操作时传输。受 FLAG_SECURE 保护的页面可能黑屏，这是 Android 的安全限制。</p></div>
+              <button className="text-button" type="button" onClick={() => openView("help")}>权限与故障恢复 →</button>
+            </section>
 
             {/* X10-157：品牌引导按预览改为独立卡片（card-head + card-body），置于连接卡之后。
                 X10-159-8：按用户裁定改回原条件——仅无就绪设备时显示。 */}
@@ -8624,9 +8940,27 @@ function App() {
 
             {/* X10-144：左侧二级分组导航 + 右侧原设置卡。7 组对应原 7 块内容，
                 卡片 DOM / 事件绑定一字未改，只由 CSS 控制显隐，零丢项。 */}
-            <div className="settings-split">
+            <div className="settings-split aurora-settings">
+              <div className="settings-search-row">
+                <label className="search-box settings-search">
+                  <span aria-hidden="true"><Glyph name="search" /></span>
+                  <input
+                    type="search"
+                    value={settingsQuery}
+                    onChange={(event) => {
+                      const query = event.target.value;
+                      setSettingsQuery(query);
+                      const first = SETTINGS_GROUPS.find((group) => settingsGroupMatchesQuery(group, query));
+                      if (first) setSettingsGroup(first.key);
+                    }}
+                    placeholder="搜索设置：音频、UHID、桌面模式、激活、日志…"
+                    aria-label="搜索设置分组"
+                  />
+                </label>
+                {settingsQuery.trim() && <span className="muted small">{SETTINGS_GROUPS.filter((group) => settingsGroupMatchesQuery(group, settingsQuery)).length} 个分组匹配</span>}
+              </div>
               <nav className="settings-nav" aria-label="设置分组">
-                {SETTINGS_GROUPS.map((group) => (
+                {SETTINGS_GROUPS.filter((group) => settingsGroupMatchesQuery(group, settingsQuery)).map((group) => (
                   <button
                     key={group.key}
                     type="button"
@@ -8641,7 +8975,13 @@ function App() {
                   </button>
                 ))}
               </nav>
-              <div className="settings-content">
+              {settingsQuery.trim() && !SETTINGS_GROUPS.some((group) => settingsGroupMatchesQuery(group, settingsQuery)) ? (
+                <div className="empty state-empty settings-no-results">
+                  <h2>没有匹配的设置分组</h2>
+                  <p>试试“音频”“虚拟屏”“激活”或“诊断”。具体设置项也可以从功能覆盖索引逐项查找。</p>
+                  <div className="action-row"><button type="button" className="btn btn-secondary" onClick={() => setSettingsQuery("")}>清除搜索</button><button type="button" className="btn btn-secondary" onClick={() => setCoverageOpen(true)}>打开功能覆盖索引</button></div>
+                </div>
+              ) : <div className="settings-content">
             {settingsGroup === "appearance" && (
             <section id="settings-panel-appearance" className="settings-card theme-settings" aria-labelledby="theme-settings-title">
               {/* X10-157：卡头对齐预览——只一行标题；说明合并为卡底单条 hint。 */}
@@ -9144,7 +9484,7 @@ function App() {
               </div>
             </section>
             )}
-              </div>
+              </div>}
             </div>
           </section>
           )}
@@ -9152,6 +9492,18 @@ function App() {
           {/* -- 帮助 -------------------------------------------------------- */}
           {tab === "help" && (
           <section className="tab-panel" aria-label="帮助">
+            <div className="recovery-shortcuts" role="group" aria-label="按问题查找恢复步骤">
+              <span>常见故障</span>
+              {[
+                { label: "连接与 USB 授权", query: "授权" },
+                { label: "无线配对与掉线", query: "无线" },
+                { label: "镜像黑屏", query: "黑屏" },
+                { label: "文件取回失败", query: "文件" },
+                { label: "通知不显示", query: "通知" },
+              ].map((item) => (
+                <button type="button" key={item.label} onClick={() => setHelpQuery(item.query)}>{item.label} →</button>
+              ))}
+            </div>
             <div className="help-search">
               <NavIcon d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35" />
               <input
@@ -9385,7 +9737,7 @@ function App() {
               <div className="coverage-body">
                 <input className="input coverage-search" value={coverageQuery} onChange={(event) => setCoverageQuery(event.target.value)} placeholder="搜索页面、说明或设置分组" aria-label="搜索功能覆盖" autoFocus />
                 <div className="coverage-grid">
-                  {(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror" && `${ASSISTANT_VIEWS[key].title} ${ASSISTANT_VIEWS[key].subtitle}`.toLowerCase().includes(coverageQuery.trim().toLowerCase())).map((key) => (
+                  {(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror" && !HIDDEN_ASSISTANT_VIEWS.has(key) && `${ASSISTANT_VIEWS[key].title} ${ASSISTANT_VIEWS[key].subtitle}`.toLowerCase().includes(coverageQuery.trim().toLowerCase())).map((key) => (
                     <button type="button" key={key} className="coverage-item" onClick={() => { setCoverageOpen(false); openView(key); }}>
                       <span className="ic" aria-hidden="true">{assistantViewIcons[key]}</span>
                       <span><strong>{ASSISTANT_VIEWS[key].title}</strong><small>{ASSISTANT_VIEWS[key].subtitle}</small></span>

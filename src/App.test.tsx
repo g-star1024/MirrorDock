@@ -88,8 +88,17 @@ function idleSession(): MirrorSession {
   return { phase: "idle", serial: null, first_frame: "unknown", error: null };
 }
 
-async function openCompanionConnectMode() {
+// Aurora 默认只展示高频工作区；覆盖高级功能的既有测试先展开完整导航。
+// 这不是绕过功能：另有的首屏断言会验证默认精简结构和全部功能入口。
+function openAllToolsForTest(): HTMLElement {
   const sidebar = screen.getByRole("complementary", { name: "主导航" });
+  const toggle = within(sidebar).queryByRole("button", { name: /全部功能/ });
+  if (toggle?.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle!);
+  return sidebar;
+}
+
+async function openCompanionConnectMode() {
+  const sidebar = openAllToolsForTest();
   fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
   fireEvent.click(screen.getByRole("button", { name: /^扫码 \/ 伴侣配对$/ }));
   expect(await screen.findByRole("button", { name: "开始配对" })).toBeInTheDocument();
@@ -101,7 +110,7 @@ async function openSettingsGroup(groupName: RegExp) {
   // 已在设置页时只切分组：重复点「设置」会走 openView 同视图分支调用 scrollTo，
   // 而 jsdom 不实现该方法，会抛 Uncaught Exception。
   if (!document.querySelector(".settings-nav")) {
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
   }
   const nav = await screen.findByRole("navigation", { name: "设置分组" });
@@ -171,6 +180,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 // X10-111（B+C）：USB 优先判定——首选通道徽标 + 「改用有线」提示。
@@ -666,6 +676,48 @@ describe("device nicknames (X10-88)", () => {
 });
 
 describe("App rendering", () => {
+  it("x10_228_aurora_shell_keeps_primary_workspaces_and_real_home_actions", async () => {
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "设备中心" })).toBeInTheDocument();
+    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    expect(within(sidebar).getByRole("button", { name: "文件中心" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "应用与安装" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: /工具箱/ })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: "文件管理" })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.querySelectorAll(".quick-grid .quick-tile")).toHaveLength(8));
+    expect(screen.getByRole("heading", { name: "最近任务" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "设备健康" })).toBeInTheDocument();
+    expect(screen.getByText(/只显示系统与本机引擎的真实状态/)).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "文件中心" }));
+    fireEvent.click(screen.getByRole("tab", { name: "手机存储" }));
+    await screen.findByRole("heading", { name: "文件中心" });
+    expect(screen.getByRole("tab", { name: "手机存储" })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "应用与安装" }));
+    expect(screen.getByRole("heading", { name: "应用与安装" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /已安装应用/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /APK 安装队列/ })).toBeInTheDocument();
+  });
+
+  it("x10_228_settings_search_jumps_to_matching_group_and_help_recovery_sets_query", async () => {
+    render(<App />);
+    const sidebar = openAllToolsForTest();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
+    const search = screen.getByRole("searchbox", { name: "搜索设置分组" });
+    fireEvent.change(search, { target: { value: "UHID" } });
+    expect(screen.getByRole("button", { name: "镜像窗口" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { name: /^镜像窗口/ })).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "没有这个设置项xyz" } });
+    expect(screen.getByRole("heading", { name: "没有匹配的设置分组" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "帮助中心" }));
+    fireEvent.click(screen.getByRole("button", { name: "镜像黑屏 →" }));
+    expect(screen.getByRole("searchbox", { name: "搜索帮助主题或错误现象" })).toHaveValue("黑屏");
+    expect(screen.getByText("黑屏与被屏蔽的操作")).toBeInTheDocument();
+  });
+
   it("coverage_index_lists_real_views_and_jumps_to_desktop_settings", async () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "功能覆盖索引" }));
@@ -685,7 +737,7 @@ describe("App rendering", () => {
     // 空态要等异步设备检查结束（!isChecking）才挂载，因此用 findBy 等待。
     expect(await screen.findByText("在电脑上安心使用手机")).toBeInTheDocument();
     // X10-153：侧栏改为重构预览结构（side-scroll 内多组静态导航），用侧栏 aside 作用域。
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
     // v2.5：主题切换入口在顶栏「主题 · …」菜单里（menuitemradio）。
     fireEvent.click(await screen.findByRole("button", { name: /切换外观主题/ }));
@@ -697,7 +749,7 @@ describe("App rendering", () => {
 
   it("resets_scroll_on_view_entry_and_restores_it_when_returning", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     const scroll = document.querySelector<HTMLElement>(".main-area");
     expect(scroll).not.toBeNull();
     if (!scroll) return;
@@ -709,7 +761,7 @@ describe("App rendering", () => {
     });
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "应用管理" }));
-    await screen.findByRole("heading", { name: "应用管理" });
+    await screen.findByRole("heading", { name: "应用与安装" });
     storedTop = 640;
     fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
     await screen.findByRole("heading", { name: "设置" });
@@ -726,7 +778,7 @@ describe("App rendering", () => {
       pkg: "com.example", app: "Example", title: `通知 ${index}`, text: "内容", posted: index, key: `n-${index}`,
     }))));
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     const notifyButton = await within(sidebar).findByRole("button", { name: /50 条通知/ });
     const badge = within(notifyButton).getByText("50");
     expect(badge).toHaveClass("nav-count");
@@ -745,7 +797,7 @@ describe("App rendering", () => {
       { pkg: "com.example.news", app: "资讯", title: "系统通知", text: "你关注的创作者发布了新作品", posted: Date.now(), key: "n3", replyable: false },
     ]));
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
     // X10-213：标题与正文在新 DOM 中分置于 <b> 与文本节点，分别断言。
     expect(await screen.findByText("项目组")).toBeInTheDocument();
@@ -761,7 +813,7 @@ describe("App rendering", () => {
     expect(screen.getByText(/登录验证码 483920/)).toBeInTheDocument();
     expect(screen.queryByText(/你关注的创作者发布了新作品/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部通知" }));
     expect(screen.getByText(/今晚评审改到 20:00/)).toBeInTheDocument();
     expect(screen.getByText(/你关注的创作者发布了新作品/)).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("mirrordock.notifyLog") ?? "[]")).toHaveLength(3);
@@ -781,7 +833,7 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
 
     fireEvent.click(await screen.findByText("快捷回复"));
@@ -809,7 +861,7 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
 
     fireEvent.click(await screen.findByText("快捷回复"));
@@ -840,7 +892,7 @@ describe("App rendering", () => {
       { pkg: "com.smzdm", app: "什么值得买", title: "优惠提醒", text: "好价", posted: 2000, key: "other" },
     ]));
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
     const items = await screen.findAllByRole("article");
     expect(items).toHaveLength(2);
@@ -850,9 +902,10 @@ describe("App rendering", () => {
   });
 
   it("keymap_capture_is_cancelled_when_navigating_away_and_does_not_swallow_keys_on_other_views", async () => {
+    window.history.replaceState(null, "", "/legacy.html#keymap");
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "按键映射" }));
+    const sidebar = openAllToolsForTest();
+    expect(within(sidebar).queryByRole("button", { name: "按键映射" })).not.toBeInTheDocument();
 
     // 捕获按键的编辑器仅在存在激活方案时渲染，先新建一个本机方案。
     fireEvent.click(await screen.findByRole("button", { name: "＋ 新建方案" }));
@@ -864,8 +917,8 @@ describe("App rendering", () => {
     fireEvent.click(within(sidebar).getByRole("button", { name: "设备中心" }));
     fireEvent.keyDown(document, { key: "k" });
 
-    // 回到按键映射页：捕获态已取消，且刚才在首页按的 k 没有被吞成映射键。
-    fireEvent.click(within(sidebar).getByRole("button", { name: "按键映射" }));
+    // 通过保留的开发直链回到按键映射页：捕获态已取消，首页按的 k 没有被吞成映射键。
+    window.location.hash = "#keymap";
     expect(await screen.findByRole("button", { name: "捕获按键" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^物理键：/ })).not.toBeInTheDocument();
   });
@@ -878,7 +931,7 @@ describe("App rendering", () => {
 
     it("shows the unconnected surface empty state and disables the head danger clear button", async () => {
       render(<App />);
-      const sidebar = screen.getByRole("complementary", { name: "主导航" });
+      const sidebar = openAllToolsForTest();
       fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
       expect(await screen.findByRole("heading", { name: "连接手机并授权通知读取" })).toBeVisible();
       expect(screen.getByText(/Android 只允许通过/)).toBeInTheDocument();
@@ -900,7 +953,7 @@ describe("App rendering", () => {
         return baseInvoke(cmd);
       });
       render(<App />);
-      const sidebar = screen.getByRole("complementary", { name: "主导航" });
+      const sidebar = openAllToolsForTest();
       fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
       expect(await screen.findByRole("heading", { name: "当前没有通知" })).toBeVisible();
       expect(
@@ -918,7 +971,7 @@ describe("App rendering", () => {
       window.localStorage.setItem("mirrordock.notifyKeep", "1");
       window.localStorage.setItem("mirrordock.notifyLog", JSON.stringify([notification]));
       render(<App />);
-      const sidebar = screen.getByRole("complementary", { name: "主导航" });
+      const sidebar = openAllToolsForTest();
       fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
 
       const item = await screen.findByRole("article");
@@ -936,9 +989,29 @@ describe("App rendering", () => {
       expect(invokeMock).toHaveBeenCalledWith("companion_notification_clear", {});
     });
 
+    it("filters notifications by real app and clears the combined empty state", async () => {
+      const now = Date.now();
+      window.localStorage.setItem("mirrordock.notifyKeep", "1");
+      window.localStorage.setItem("mirrordock.notifyLog", JSON.stringify([
+        { pkg: "com.tencent.mm", app: "微信", title: "普通消息", text: "你好", posted: now, key: "n-wechat" },
+        { pkg: "com.android.sms", app: "信息", title: "验证码", text: "验证码 123456", posted: now, key: "n-sms" },
+      ]));
+      render(<App />);
+      const sidebar = openAllToolsForTest();
+      fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
+      fireEvent.change(screen.getByRole("combobox", { name: "按应用筛选通知" }), { target: { value: "com.tencent.mm" } });
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      expect(screen.getByText("微信", { selector: ".notify-content b" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /^验证码$/ }));
+      expect(await screen.findByRole("heading", { name: "当前筛选没有匹配的通知" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "查看全部通知" }));
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
+    });
+
     it("keeps the prototype setting-row switch for local notification retention", async () => {
       render(<App />);
-      const sidebar = screen.getByRole("complementary", { name: "主导航" });
+      const sidebar = openAllToolsForTest();
       fireEvent.click(within(sidebar).getByRole("button", { name: /通知中心/ }));
       expect(await screen.findByText("本机保留通知记录")).toBeInTheDocument();
       expect(
@@ -955,7 +1028,7 @@ describe("App rendering", () => {
 
   it("settings_groups_expose_their_own_heading_and_panel_relationship", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "设置" }));
     const groups = [
       ["外观主题", "外观主题", "settings-panel-appearance"],
@@ -978,9 +1051,10 @@ describe("App rendering", () => {
   });
 
   it("switches_i4_style_function_views_and_keeps_unimplemented_capabilities_honest", async () => {
+    window.history.replaceState(null, "", "/legacy.html");
     render(<App />);
     // X10-153：侧栏改为重构预览结构（side-scroll 内多组静态导航），用侧栏 aside 作用域。
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
 
     // 镜像一级页已取消：从设备中心打开会话弹层，原会话业务仍完整保留。
     fireEvent.click(screen.getAllByRole("button", { name: "会话控制" })[0]);
@@ -1003,9 +1077,8 @@ describe("App rendering", () => {
     expect(screen.getAllByText(/xdotool/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/尚未连接/).length).toBeGreaterThan(0);
 
-    // X10-205：对齐 V4 原型 keymapPage——home-grid 双栏（我的方案 4 列表 /
-    // 手机键盘设置 surface）+ 按键绑定预览，页头主按钮为「新建方案」。
-    fireEvent.click(within(sidebar).getByRole("button", { name: "按键映射" }));
+    // 按键映射已从正常导航隐藏；保留 #keymap 直链与原实现供开发回归。
+    window.location.hash = "#keymap";
     expect(await screen.findByRole("heading", { name: "我的方案" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "手机键盘设置" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "按键绑定预览" })).toBeInTheDocument();
@@ -1065,7 +1138,7 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "多端与会话" }));
     const region = await screen.findByRole("region", { name: "设备与镜像会话" });
     expect(within(region).getByText("Pixel A")).toBeInTheDocument();
@@ -1076,9 +1149,10 @@ describe("App rendering", () => {
 
   it("schedule_header_focuses_form_and_only_submit_creates_a_plan", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "定时录制" }));
-    const header = await screen.findByRole("heading", { name: "定时录制" });
+    const header = await screen.findByRole("heading", { name: "工具箱" });
+    expect(screen.getByRole("tab", { name: "定时录制" })).toHaveAttribute("aria-selected", "true");
     const headerActions = header.closest(".assistant-work-head") as HTMLElement;
     const headerButton = within(headerActions).getByRole("button", { name: "页面操作：添加计划" });
     const nameInput = screen.getByRole("textbox", { name: "计划名称" });
@@ -1124,9 +1198,9 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "截图" }));
-    const action = await screen.findByRole("button", { name: "页面操作：立即截图" });
+    const action = await screen.findByRole("button", { name: "立即截图" });
     fireEvent.click(action);
     expect(await screen.findByText("mirrordock-shot.png")).toBeInTheDocument();
     const calls = invokeMock.mock.calls.filter(([cmd]) => cmd === "capture_screenshot");
@@ -1147,14 +1221,14 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "截图" }));
 
     // 空态：原型 capturePage 无空态分支（4 条写死示例），实现给真实空态，不伪造历史文件。
-    const headButton = await screen.findByRole("button", { name: "页面操作：立即截图" });
+    const headButton = await screen.findByRole("button", { name: "立即截图" });
     expect(screen.getByRole("heading", { name: "本机截图" })).toBeInTheDocument();
     expect(screen.getByText("0 个文件")).toBeInTheDocument();
-    const openFolder = screen.getByRole("button", { name: "打开文件夹" });
+    const openFolder = within(document.querySelector(".capture-overview") as HTMLElement).getAllByRole("button", { name: "打开文件夹" })[0];
     expect(openFolder).toBeDisabled();
     expect(screen.getByRole("heading", { name: "还没有截图文件" })).toBeInTheDocument();
     expect(screen.getByText(/缩略图为抽象占位/)).toBeInTheDocument();
@@ -1188,9 +1262,9 @@ describe("App rendering", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "应用管理" }));
-    const refresh = await screen.findByRole("button", { name: "页面操作：刷新清单" });
+    const refresh = await screen.findByRole("button", { name: "页面操作：重新读取清单" });
     await waitFor(() => expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "list_device_apps")).toHaveLength(1));
     fireEvent.click(refresh);
     await waitFor(() => expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "list_device_apps")).toHaveLength(2));
@@ -1198,7 +1272,7 @@ describe("App rendering", () => {
 
   it("pro_banner_focuses_real_activation_and_submits_from_pro_page", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Pro / 激活" }));
     const bannerButton = await screen.findByRole("button", { name: "输入激活码" });
     const input = screen.getByRole("textbox", { name: "许可证密钥" });
@@ -1297,7 +1371,7 @@ describe("App rendering", () => {
 
   it("help_search_filters_both_knowledge_groups_and_restores_collapsed_state", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "帮助中心" }));
 
     const search = await screen.findByRole("searchbox", { name: "搜索帮助主题或错误现象" });
@@ -1347,7 +1421,7 @@ describe("App rendering", () => {
 
     render(<App />);
     // X10-221：诊断面板随帮助中心条件挂载，先从侧栏进入帮助中心。
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "帮助中心" }));
 
     // 导出在预览前不可用。
@@ -1458,8 +1532,8 @@ describe("App rendering", () => {
       }
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "录像" }));
-    const btn = await screen.findByRole("button", { name: "页面操作：开始录制" });
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "录像" }));
+    const btn = await screen.findByRole("button", { name: "开始录制" });
     // entitlement 轮询是异步的：等 Pro 生效、按钮可点后再触发。
     await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
@@ -1478,10 +1552,11 @@ describe("App rendering", () => {
   it("x10_211_record_empty_state_uses_real_empty_instead_of_fake_examples", async () => {
     // 原型 capturePage('video') 写死 2 条示例录像且无空态分支；实现无录像时给真实空态，不伪造。
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "录像" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "录像" }));
     expect(await screen.findByRole("heading", { name: "录制文件" })).toBeInTheDocument();
     expect(screen.getByText("0 个文件")).toBeInTheDocument();
-    const openFolder = screen.getByRole("button", { name: "打开文件夹" });
+    const folderButtons = screen.getAllByRole("button", { name: "打开文件夹" });
+    const openFolder = folderButtons[folderButtons.length - 1];
     expect(openFolder).toBeDisabled();
     expect(screen.getByRole("heading", { name: "还没有录像文件" })).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -1518,7 +1593,7 @@ describe("App rendering", () => {
       }
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "录像" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "录像" }));
 
     // 录制中：原型 .notice.danger 横幅（dot danger +「正在录制」+ spacer + 停止）+ MP4 单项网格。
     const notice = await screen.findByRole("status");
@@ -1737,7 +1812,7 @@ describe("companion pairing", () => {
 
   it("connect_modes_show_only_the_selected_connection_method", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     // X10-203：原型是单卡内 tabs + 单面板——卡头「连接方式」常驻，USB 步骤随面板切换。
     expect(await screen.findByRole("heading", { name: "连接方式" })).toBeVisible();
@@ -1857,7 +1932,7 @@ describe("apk install", () => {
   }
 
   async function openInstallView() {
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "批量安装" }));
     return screen.findByRole("button", { name: /把 APK 拖到这里，或点击选择/ });
   }
@@ -1938,7 +2013,7 @@ describe("batch install queue (X10-212 prototype installPage)", () => {
 
   async function openInstallView() {
     const result = render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "批量安装" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "批量安装" }));
     return result;
   }
 
@@ -2077,7 +2152,7 @@ describe("phone → computer file transfer (X10-74)", () => {
 
   async function openToolsTab() {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件传输" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件传输" }));
   }
 
   it("loads_the_phone_file_list_on_entering_the_tools_tab_without_any_button_press", async () => {
@@ -2146,7 +2221,7 @@ describe("file transfer presentation (X10-75)", () => {
 
   async function openTools() {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件传输" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件传输" }));
   }
 
   it("groups_files_by_purpose_so_users_can_scan_the_list", () => {
@@ -2290,8 +2365,8 @@ describe("file transfer presentation (X10-75)", () => {
     expect(await screen.findByText("报告.pdf")).toBeInTheDocument();
 
     // 页头「刷新文件」归位（原型 filesPage 页头按钮，旧实现埋在卡脚）。
-    const pageHead = screen.getByRole("heading", { name: "文件传输" }).closest(".assistant-work-head") as HTMLElement;
-    expect(within(pageHead).getByRole("button", { name: "页面操作：刷新文件" })).toBeInTheDocument();
+    const pageHead = screen.getByRole("heading", { name: "文件中心" }).closest(".assistant-work-head") as HTMLElement;
+    expect(within(pageHead).getByRole("button", { name: "页面操作：刷新" })).toBeInTheDocument();
 
     // 原型骨架：transfer-layout 内先 section（手机 / 电脑）后 aside（电脑 / 手机），
     // 旧实现左右顺序反转。
@@ -2343,7 +2418,7 @@ describe("gallery batch retrieval", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "相册" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "相册" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "选择 A.jpg" }));
     fireEvent.click(screen.getByRole("button", { name: "选择 B.jpg" }));
@@ -2374,7 +2449,7 @@ describe("file management (X10-166)", () => {
 
   async function openFileManager() {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件管理" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件管理" }));
   }
 
   it("loads_the_phone_directory_on_entering_without_any_button_press", async () => {
@@ -2494,7 +2569,7 @@ describe("file management (X10-166)", () => {
     expect(within(extRow).getByRole("button", { name: "宫格" })).toBeInTheDocument();
 
     // 页头承载原型两个动作，且 DOM 顺序与原型一致：主按钮「上传到当前目录」在前、次级「刷新」在后。
-    const pageHead = screen.getByRole("heading", { name: "文件管理" })
+    const pageHead = screen.getByRole("heading", { name: "文件中心" })
       .closest(".assistant-work-head") as HTMLElement;
     expect(within(pageHead).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
       "页面操作：上传到当前目录",
@@ -2525,7 +2600,7 @@ describe("app management (X10-167)", () => {
 
   async function openApps() {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "应用管理" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "应用管理" }));
   }
 
   it("exports_an_apk_and_reports_the_save_directory", async () => {
@@ -2596,7 +2671,7 @@ describe("device control (X10-168)", () => {
 
   async function openInfo() {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "设备信息" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "设备信息" }));
   }
 
   it("loads_info_snapshot_on_entering", async () => {
@@ -2670,7 +2745,7 @@ describe("storage & file search (X10-169)", () => {
 
   async function openInfo() {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "设备信息" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "设备信息" }));
   }
 
   it("loads_storage_analysis_and_renders_top_dirs", async () => {
@@ -2767,7 +2842,7 @@ describe("recording to gif (X10-170)", () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "录像" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "录像" }));
 
     const btn = await screen.findByRole("button", { name: "转为 GIF" });
     expect(btn).toBeEnabled();
@@ -2791,7 +2866,7 @@ describe("recording to gif (X10-170)", () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "录像" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "录像" }));
 
     const btn = await screen.findByRole("button", { name: "转为 GIF" });
     fireEvent.click(btn);
@@ -2831,7 +2906,7 @@ describe("null-invoke regression: backend returning null must not blank the app"
   it("companion_paired_devices returning null keeps the connect page alive", async () => {
     renderWithNulls(["companion_paired_devices"]);
     // pairedDevices.length 只在「连接与授权」页读取，切到该页才能触发潜在崩溃。
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
   });
@@ -2839,7 +2914,7 @@ describe("null-invoke regression: backend returning null must not blank the app"
   it("list_trusted_wireless_devices returning null keeps the connect page alive", async () => {
     renderWithNulls(["list_trusted_wireless_devices"]);
     // trustedDevices.length 只在「连接与授权」页读取。
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
   });
@@ -2851,7 +2926,7 @@ describe("null-invoke regression: backend returning null must not blank the app"
       "companion_paired_devices",
       "list_trusted_wireless_devices",
     ]);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     expect(await screen.findByRole("heading", { name: "设备中心" })).toBeInTheDocument();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     expect(await screen.findByRole("heading", { name: "连接与授权" })).toBeInTheDocument();
@@ -2894,7 +2969,7 @@ describe("cross-device stale response guards (X10-216)", () => {
 
   // 设备切换器只在设备中心 Hero 卡下方渲染（devices > 1）；先回到设备中心再点目标设备卡。
   async function switchDevice(label: string) {
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "设备中心" }));
     await waitFor(() => expect(document.querySelector(".device-switcher")).toBeInTheDocument());
     const switcher = document.querySelector(".device-switcher") as HTMLElement;
@@ -2926,11 +3001,11 @@ describe("cross-device stale response guards (X10-216)", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件管理" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件管理" }));
     await waitForCall("list_phone_dir", "serial-a");
 
     await switchDevice("Pixel B");
-    fireEvent.click(within(screen.getByRole("complementary", { name: "主导航" })).getByRole("button", { name: "文件管理" }));
+    fireEvent.click(within(openAllToolsForTest()).getByRole("button", { name: "文件管理" }));
     await waitForCall("list_phone_dir", "serial-b");
 
     // A 设备的晚到成功响应带着 A 的目录，必须被世代守卫丢弃。
@@ -2954,11 +3029,11 @@ describe("cross-device stale response guards (X10-216)", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件管理" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件管理" }));
     await waitForCall("list_phone_dir", "serial-a");
 
     await switchDevice("Pixel B");
-    fireEvent.click(within(screen.getByRole("complementary", { name: "主导航" })).getByRole("button", { name: "文件管理" }));
+    fireEvent.click(within(openAllToolsForTest()).getByRole("button", { name: "文件管理" }));
     await waitForCall("list_phone_dir", "serial-b");
 
     // A 设备的晚到失败不得在 B 设备视图冒名报错，也不得把 busy 卡死。
@@ -2981,11 +3056,11 @@ describe("cross-device stale response guards (X10-216)", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件传输" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件传输" }));
     await waitForCall("list_device_files", "serial-a");
 
     await switchDevice("Pixel B");
-    fireEvent.click(within(screen.getByRole("complementary", { name: "主导航" })).getByRole("button", { name: "文件传输" }));
+    fireEvent.click(within(openAllToolsForTest()).getByRole("button", { name: "文件传输" }));
     await waitForCall("list_device_files", "serial-b");
 
     filesA.resolve(["A-过期清单.txt"]);
@@ -3049,12 +3124,12 @@ describe("cross-device stale response guards (X10-216)", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "设备信息" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "设备信息" }));
     await waitForCall("device_info_snapshot", "serial-a");
     await waitForCall("storage_analysis", "serial-a");
 
     await switchDevice("Pixel B");
-    fireEvent.click(within(screen.getByRole("complementary", { name: "主导航" })).getByRole("button", { name: "设备信息" }));
+    fireEvent.click(within(openAllToolsForTest()).getByRole("button", { name: "设备信息" }));
     await waitForCall("device_info_snapshot", "serial-b");
     await waitForCall("storage_analysis", "serial-b");
 
@@ -3104,7 +3179,7 @@ describe("batch 3 UX and state-machine fixes (X10-217)", () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "应用管理" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "应用管理" }));
 
     // 失败不得伪装成「设备没有应用」的空态：alert 留痕并给出真实原因与重试入口。
     const alertBox = await screen.findByRole("alert");
@@ -3123,7 +3198,7 @@ describe("batch 3 UX and state-machine fixes (X10-217)", () => {
     const { open } = await import("@tauri-apps/plugin-dialog");
     readyDeviceFixture();
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "批量安装" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "批量安装" }));
     const dropzone = await screen.findByRole("button", { name: /把 APK 拖到这里，或点击选择/ });
 
     // 无失败项时「重试失败项」必须禁用，杜绝空跑一轮安装。
@@ -3164,7 +3239,7 @@ describe("batch 3 UX and state-machine fixes (X10-217)", () => {
       return undefined;
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "批量安装" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "批量安装" }));
     fireEvent.click(await screen.findByRole("button", { name: /把 APK 拖到这里，或点击选择/ }));
     fireEvent.click(await screen.findByRole("button", { name: "全部安装" }));
 
@@ -3185,9 +3260,10 @@ describe("batch 3 UX and state-machine fixes (X10-217)", () => {
   });
 
   async function createPlan() {
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "定时录制" }));
-    await screen.findByRole("heading", { name: "定时录制" });
+    await screen.findByRole("heading", { name: "工具箱" });
+    expect(screen.getByRole("tab", { name: "定时录制" })).toHaveAttribute("aria-selected", "true");
     fireEvent.change(screen.getByRole("textbox", { name: "计划名称" }), { target: { value: "晚间录制" } });
     fireEvent.submit(screen.getByRole("form", { name: "添加录制计划" }));
     const planRow = (await screen.findByText("晚间录制 09:30")).closest("tr") as HTMLElement;
@@ -3237,7 +3313,7 @@ describe("batch 3 UX and state-machine fixes (X10-217)", () => {
 
   it("wireless_pairing_inputs_expose_accessible_names", async () => {
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     // 配对码输入框位于「无线调试」标签页（伴侣配对页是扫码流程，没有这两个输入框）。
     fireEvent.click(await screen.findByRole("button", { name: "无线调试" }));
@@ -3288,7 +3364,7 @@ describe("dialogs and focus management (X10-218)", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "文件传输" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "文件传输" }));
     const deleteRowButton = await screen.findByRole("button", { name: "删除" });
 
     // 取消：对话框关闭且后端删除命令一次都不发。
@@ -3342,7 +3418,7 @@ describe("dialogs and focus management (X10-218)", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "相册" }));
+    fireEvent.click(await within(openAllToolsForTest()).findByRole("button", { name: "相册" }));
 
     const thumb = (await waitFor(() => {
       const node = document.querySelector('[data-gallery-preview-path="/storage/emulated/0/DCIM/Camera/A.jpg"]');
@@ -3449,7 +3525,7 @@ describe("polling gating and lazy qrcode (X10-219)", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "连接与授权" }));
     fireEvent.click(await screen.findByRole("button", { name: /^无线调试$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "生成配对二维码" }));
@@ -3493,7 +3569,7 @@ describe("polling gating and lazy qrcode (X10-219)", () => {
       }
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "投屏演示" }));
     const laserButton = await screen.findByRole("button", { name: "激光笔" });
     await waitFor(() => expect(laserButton).toBeEnabled());
@@ -3541,7 +3617,7 @@ describe("X10-221 长列表首屏窗口化", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "相册" }));
 
     const selectButtons = await screen.findAllByRole("button", { name: /^选择 / });
@@ -3568,7 +3644,7 @@ describe("X10-221 长列表首屏窗口化", () => {
       return baseInvoke(cmd);
     });
     render(<App />);
-    const sidebar = screen.getByRole("complementary", { name: "主导航" });
+    const sidebar = openAllToolsForTest();
     fireEvent.click(within(sidebar).getByRole("button", { name: "应用管理" }));
 
     const openButtons = await screen.findAllByRole("button", { name: "打开" });

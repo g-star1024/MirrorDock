@@ -13,6 +13,8 @@ export default defineConfig(() => ({
     rollupOptions: {
       input: {
         main: "index.html",
+        aurora: "aurora.html",
+        legacy: "legacy.html",
         overlay: "overlay.html",
       },
     },
