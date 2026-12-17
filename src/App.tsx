@@ -24,7 +24,9 @@ import { helpArticles } from "./helpContent";
 import { knowledgeEntries } from "./knowledgeBase";
 import { readLocale, useLocaleBridge, writeLocale, type Locale } from "./i18n";
 import { logEvent } from "./logging";
-import { defaultOptions, readOptions, type SessionOptions } from "./sessionOptions";
+import { composeOptionsWithDesktop, defaultOptions, readOptions, type DesktopPref, type SessionOptions } from "./sessionOptions";
+export { composeOptionsWithDesktop } from "./sessionOptions";
+export type { DesktopPref } from "./sessionOptions";
 import {
   UI_THEMES,
   applyUiTheme,
@@ -66,6 +68,9 @@ import {
 } from "./inputAutomation";
 // X10-219：qrcode（minified 后约 60KB+）只在两个配对流程里用到，改为动态 import
 // 拆出独立 chunk，首屏不下载、不解析；用到时才按需加载。
+import { DECK_EXTENSIONS, isDeckSlidePath, readDeckSlides, writeDeckSlides, type DeckSlide } from "./deckSlides";
+export { isDeckSlidePath, readDeckSlides, writeDeckSlides } from "./deckSlides";
+export type { DeckSlide } from "./deckSlides";
 import "./App.css";
 
 type DeviceState = "ready" | "unauthorized" | "offline" | "unknown";
@@ -435,32 +440,6 @@ const GALLERY_PLACEHOLDER_SVG =
   );
 
 // X10-187 投屏演示文稿：本机演示文件（图片/PDF）列表，只存本地路径，不上传。
-export type DeckSlide = { path: string; name: string };
-const DECK_STORAGE_KEY = "mirrordock.deckSlides";
-const DECK_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf"];
-
-export function readDeckSlides(): DeckSlide[] {
-  try {
-    const value = JSON.parse(localStorage.getItem(DECK_STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(value)) return [];
-    return value
-      .filter((item): item is DeckSlide => Boolean(item && typeof item.path === "string" && typeof item.name === "string"))
-      .slice(0, 200);
-  } catch {
-    return [];
-  }
-}
-
-export function writeDeckSlides(slides: DeckSlide[]): void {
-  try { localStorage.setItem(DECK_STORAGE_KEY, JSON.stringify(slides)); } catch { /* 存储失败不阻断演示 */ }
-}
-
-/** 扩展名是否属于演示文稿白名单（图片/PDF）。 */
-export function isDeckSlidePath(path: string): boolean {
-  const ext = path.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase() ?? "";
-  return DECK_EXTENSIONS.includes(ext);
-}
-
 // X10-189 阶段2：镜像窗口 overlay（激光笔/白板）与多屏排版的类型与纯函数。
 /** 与 Rust 侧 window_locate::Rect 对齐的窗口几何。 */
 export interface MirrorWindowBounds {
@@ -525,21 +504,6 @@ export type DeviceInfoSnapshot = {
   storage: StorageAnalysis;
 };
 export type PhoneSearchResult = { path: string; name: string; bytes: number };
-export type DesktopPref = { desktop_mode: boolean; desktop_app: string | null };
-
-// 把某台设备的桌面模式偏好叠加到全局设置上：仅覆盖桌面模式相关字段，并维持
-// 与「后置摄像头画面」的互斥（开桌面模式时摄像头源强制关闭）。
-export function composeOptionsWithDesktop(options: SessionOptions, pref: DesktopPref | null): SessionOptions {
-  if (!pref) return options;
-  return {
-    ...options,
-    desktop_mode: pref.desktop_mode,
-    // 桌面模式关闭时不下发 desktop_app，避免遗留包名触发后端白名单校验失败。
-    desktop_app: pref.desktop_mode ? pref.desktop_app : null,
-    camera_source: pref.desktop_mode ? false : options.camera_source,
-  };
-}
-
 // X10-71 + X10-72：桌面模式是设备级能力。旧的实现只在「两台以上设备正在镜像」
 // 时才渲染设备选择器，单设备 / 未镜像时读写落到全局 options —— 功能存在但用户
 // 看不见、也无法在未镜像时按设备预配。这里把候选设备的构建提成纯函数：

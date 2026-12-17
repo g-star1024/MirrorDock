@@ -23,6 +23,8 @@ use serde::Serialize;
 ///   screenshot_dir_unavailable / screenshot_not_image / screenshot_failed
 ///   screenshot_write_failed / screenshot_missing / screenshot_delete_failed
 ///   recording_dir_unavailable / recording_in_progress / recording_missing / recording_delete_failed
+///   output_history_read_failed / output_history_path_invalid / output_history_missing
+///   output_history_delete_failed
 ///   transfer_name_invalid / transfer_local_missing / transfer_dir_unavailable
 ///   transfer_push_failed / transfer_list_failed / transfer_pull_failed
 ///   apk_path_invalid / apk_install_failed

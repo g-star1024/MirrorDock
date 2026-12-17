@@ -18,6 +18,19 @@ export type SessionOptions = {
   camera_source: boolean;
 };
 
+export type DesktopPref = { desktop_mode: boolean; desktop_app: string | null };
+
+/** Compose device-level desktop settings over global mirror options. */
+export function composeOptionsWithDesktop(options: SessionOptions, pref: DesktopPref | null): SessionOptions {
+  if (!pref) return options;
+  return {
+    ...options,
+    desktop_mode: pref.desktop_mode,
+    desktop_app: pref.desktop_mode ? pref.desktop_app : null,
+    camera_source: pref.desktop_mode ? false : options.camera_source,
+  };
+}
+
 export const defaultOptions: SessionOptions = {
   quality: "balanced",
   fullscreen: false,

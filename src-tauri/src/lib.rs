@@ -6806,6 +6806,8 @@ fn install_apk_with(
 /// 最近一次会话的录制文件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct Recording {
+    /// 实际产生该录制文件的设备；多设备时不能用界面当前选中设备替代。
+    serial: String,
     /// 文件名（不含目录）。
     file_name: String,
     /// 本机完整路径，供界面展示与「在文件夹中显示」。
@@ -6886,11 +6888,15 @@ fn resume_segment_name(original: &str, segment: u32) -> String {
     format!("{stem}-part{segment}.{ext}")
 }
 
-/// 读取主会话最近一次的录制信息（若有）。`active` 表示此刻进程是否仍在写这个文件。
-/// X10-27 后多台设备可能同时录制；界面「撤销」入口按主会话展示，删除校验则扫描全部会话。
+/// 读取最近一次录制信息（若有）。`active` 表示此刻进程是否仍在写这个文件。
+/// 传入 serial 时只查询该设备，不回退到其他正在录制的设备；省略时保留主会话优先、
+/// 否则任意录制设备的旧行为。X10-27 后多台设备可能同时录制，删除校验会扫描全部会话。
 #[tauri::command]
-fn current_recording(sessions: State<SessionStore>) -> Result<Option<Recording>, AppError> {
-    current_recording_with(&sessions)
+fn current_recording(
+    sessions: State<SessionStore>,
+    serial: Option<String>,
+) -> Result<Option<Recording>, AppError> {
+    current_recording_for_serial_with(&sessions, serial.as_deref())
 }
 
 /// X10-170：把录屏 .mp4 转成 GIF（同目录同名 .gif）。本机 ffmpeg 转换，不涉及手机。
@@ -7004,6 +7010,7 @@ fn start_recording_with(
         state.record_process = Some(process);
     }
     Ok(Recording {
+        serial: target,
         file_name: file,
         path: path_string,
         active: true,
@@ -7077,28 +7084,40 @@ fn stop_recording_with(
         .map(|v| v.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.clone());
     Ok(Some(Recording {
+        serial: target,
         file_name: file,
         path,
         active: false,
     }))
 }
 
-fn current_recording_with(store: &SessionStore) -> Result<Option<Recording>, AppError> {
+fn current_recording_for_serial_with(
+    store: &SessionStore,
+    wanted_serial: Option<&str>,
+) -> Result<Option<Recording>, AppError> {
     let map = store.lock()?;
-    let primary = primary_session_serial(&map);
     // X10-92：「正在录制」由独立录制进程 record_process 判定（双通道），与显示进程无关。
-    // 主会话持有录制文件时用它；否则取任意一台仍在录制的设备（多会话并存时
-    // 「当前录像」展示最先按序列号排序的进行中录制）。
-    let state = primary
-        .as_deref()
-        .and_then(|serial| map.get(serial))
-        .filter(|state| state.record_path.is_some())
-        .or_else(|| {
-            map.values()
-                .find(|state| state.record_path.is_some() && state.record_process.is_some())
-        })
-        .or_else(|| map.values().find(|state| state.record_path.is_some()));
-    let Some(state) = state else {
+    // 指定设备时绝不回退到其他会话；未指定时保持主会话优先、否则任意录制设备。
+    let selected = if let Some(wanted) = wanted_serial {
+        map.get_key_value(wanted)
+            .filter(|(_, state)| state.record_path.is_some())
+    } else {
+        let primary = primary_session_serial(&map);
+        primary
+            .as_deref()
+            .and_then(|serial| map.get_key_value(serial))
+            .filter(|(_, state)| state.record_path.is_some())
+            .or_else(|| {
+                map.iter().find(|(_, state)| {
+                    state.record_path.is_some() && state.record_process.is_some()
+                })
+            })
+            .or_else(|| {
+                map.iter()
+                    .find(|(_, state)| state.record_path.is_some())
+            })
+    };
+    let Some((serial, state)) = selected else {
         return Ok(None);
     };
     let Some(path) = state.record_path.clone() else {
@@ -7109,6 +7128,7 @@ fn current_recording_with(store: &SessionStore) -> Result<Option<Recording>, App
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.clone());
     Ok(Some(Recording {
+        serial: serial.clone(),
         file_name,
         path,
         active: state.record_process.is_some(),
@@ -7117,7 +7137,7 @@ fn current_recording_with(store: &SessionStore) -> Result<Option<Recording>, App
 
 /// 是否存在「真正正在录制」的会话：录制进程仍在运行（X10-92 双通道）。
 ///
-/// 与 [`current_recording_with`] 的展示语义不同：那条路径会回退到已结束的录制条目
+/// 与 [`current_recording_for_serial_with`] 的展示语义不同：未指定设备时那条路径会回退到已结束的录制条目
 /// （界面要能展示「最近一次录像」）；伴侣通知的状态判定必须精确——录制进程没了，录制
 /// 就已经结束，绝不能把历史录制条目当成「仍在录制」（M4-3 通知跃迁判定）。
 fn any_session_recording(store: &SessionStore) -> bool {
@@ -9279,6 +9299,217 @@ fn delete_screenshot(app: AppHandle, file_name: String) -> Result<(), AppError> 
     let directory = screenshot_dir(&app)?;
     let file_name = validate_screenshot_name(&file_name)?;
     remove_screenshot_file(&directory, &file_name)
+}
+
+// ---------------------------------------------------------------------------
+// 真实输出历史：只读取当前截图目录与录像目录的直接子文件，不递归扫描磁盘。
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum OutputHistoryKind {
+    Screenshot,
+    Recording,
+    Gif,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OutputHistoryItem {
+    kind: OutputHistoryKind,
+    file_name: String,
+    path: String,
+    bytes: u64,
+    modified_ms: u64,
+}
+
+fn output_history_kind(path: &Path) -> Option<OutputHistoryKind> {
+    let extension = path.extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("png") {
+        Some(OutputHistoryKind::Screenshot)
+    } else if extension.eq_ignore_ascii_case("mp4") {
+        Some(OutputHistoryKind::Recording)
+    } else if extension.eq_ignore_ascii_case("gif") {
+        Some(OutputHistoryKind::Gif)
+    } else {
+        None
+    }
+}
+
+fn output_history_read_failed_error() -> AppError {
+    AppError::new(
+        "output_history_read_failed",
+        "无法读取截图或录像输出目录。",
+        "请检查这些目录是否存在、是否有读取权限，然后重试。",
+    )
+}
+
+fn output_history_path_invalid_error() -> AppError {
+    AppError::new(
+        "output_history_path_invalid",
+        "只能删除截图或录像目录中的 PNG、MP4、GIF 文件。",
+        "请从输出历史中选择文件，不要手动指定其他位置。",
+    )
+}
+
+fn output_history_missing_error() -> AppError {
+    AppError::new(
+        "output_history_missing",
+        "这个输出文件已经不在了。",
+        "它可能已被移动或删除，请刷新后重试。",
+    )
+}
+
+fn output_history_delete_failed_error() -> AppError {
+    AppError::new(
+        "output_history_delete_failed",
+        "无法删除这个输出文件。",
+        "请检查文件权限，或在本机文件管理器中手动删除。",
+    )
+}
+
+fn output_history_directories(app: &AppHandle) -> Result<Vec<PathBuf>, AppError> {
+    Ok(vec![screenshot_dir(app)?, recording_dir(app)?])
+}
+
+fn scan_output_history_directory(directory: &Path) -> Result<Vec<OutputHistoryItem>, AppError> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(output_history_read_failed_error()),
+    };
+    let mut items = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| output_history_read_failed_error())?;
+        let path = entry.path();
+        let Some(kind) = output_history_kind(&path) else {
+            continue;
+        };
+        // DirEntry::metadata 不跟随符号链接；只收录普通文件，也不进入子目录。
+        let metadata = entry
+            .metadata()
+            .map_err(|_| output_history_read_failed_error())?;
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified_ms = metadata
+            .modified()
+            .map_err(|_| output_history_read_failed_error())?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        items.push(OutputHistoryItem {
+            kind,
+            file_name,
+            path: path.to_string_lossy().into_owned(),
+            bytes: metadata.len(),
+            modified_ms,
+        });
+    }
+    Ok(items)
+}
+
+fn finalize_output_history(mut items: Vec<OutputHistoryItem>) -> Vec<OutputHistoryItem> {
+    items.sort_by(|left, right| {
+        right
+            .modified_ms
+            .cmp(&left.modified_ms)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert(item.path.clone()));
+    items
+}
+
+#[tauri::command]
+fn list_output_history(app: AppHandle) -> Result<Vec<OutputHistoryItem>, AppError> {
+    let mut items = Vec::new();
+    for directory in output_history_directories(&app)? {
+        items.extend(scan_output_history_directory(&directory)?);
+    }
+    Ok(finalize_output_history(items))
+}
+
+/// 只接受输出历史会产生的绝对路径：允许目录的直接子文件、受支持扩展名，
+/// 不含 `.`/`..` 路径分量，也不接受子目录或符号链接。
+fn validate_output_history_path(
+    path: &Path,
+    directories: &[PathBuf],
+) -> Result<(PathBuf, String, OutputHistoryKind), AppError> {
+    if !path.is_absolute()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(output_history_path_invalid_error());
+    }
+    let kind = output_history_kind(path).ok_or_else(output_history_path_invalid_error)?;
+    let parent = path
+        .parent()
+        .ok_or_else(output_history_path_invalid_error)?;
+    let directory = directories
+        .iter()
+        .find(|directory| directory.as_path() == parent)
+        .cloned()
+        .ok_or_else(output_history_path_invalid_error)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(output_history_path_invalid_error)?
+        .to_owned();
+    Ok((directory, file_name, kind))
+}
+
+fn delete_output_history_path(
+    raw_path: &str,
+    directories: &[PathBuf],
+    sessions: &SessionStore,
+) -> Result<(), AppError> {
+    if raw_path.trim().is_empty() {
+        return Err(output_history_path_invalid_error());
+    }
+    let path = PathBuf::from(raw_path);
+    let (directory, file_name, kind) = validate_output_history_path(&path, directories)?;
+    let metadata = fs::symlink_metadata(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            output_history_missing_error()
+        } else {
+            output_history_delete_failed_error()
+        }
+    })?;
+    if !metadata.file_type().is_file() {
+        return Err(output_history_path_invalid_error());
+    }
+
+    if kind == OutputHistoryKind::Recording {
+        // 沿用旧录像删除的录制中保护与结构化错误，但不改动旧命令本身。
+        remove_recording_file(&directory, &file_name, sessions)
+    } else {
+        fs::remove_file(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                output_history_missing_error()
+            } else {
+                output_history_delete_failed_error()
+            }
+        })
+    }
+}
+
+#[tauri::command]
+fn delete_output_history(
+    app: AppHandle,
+    sessions: State<SessionStore>,
+    path: String,
+) -> Result<(), AppError> {
+    let directories = output_history_directories(&app)?;
+    delete_output_history_path(&path, &directories, &sessions)
 }
 
 /// 按键映射 / 回放脚本导出文件的大小上限。方案与脚本本身很小，2MB 足够，
@@ -11900,6 +12131,8 @@ pub fn run() {
             revoke_device_access,
             capture_screenshot,
             delete_screenshot,
+            list_output_history,
+            delete_output_history,
             write_export_file,
             read_import_file,
             send_file_to_device,
@@ -17433,6 +17666,181 @@ mod tests {
         let _ = fs::remove_dir_all(&directory);
     }
 
+    fn output_history_test_item(path: &Path, modified_ms: u64) -> OutputHistoryItem {
+        OutputHistoryItem {
+            kind: output_history_kind(path).unwrap(),
+            file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            path: path.to_string_lossy().into_owned(),
+            bytes: 7,
+            modified_ms,
+        }
+    }
+
+    #[test]
+    fn output_history_filters_only_png_mp4_and_gif() {
+        for (name, expected) in [
+            ("shot.png", Some(OutputHistoryKind::Screenshot)),
+            ("SHOT.PNG", Some(OutputHistoryKind::Screenshot)),
+            ("clip.mp4", Some(OutputHistoryKind::Recording)),
+            ("CLIP.MP4", Some(OutputHistoryKind::Recording)),
+            ("animation.gif", Some(OutputHistoryKind::Gif)),
+            ("ANIMATION.GIF", Some(OutputHistoryKind::Gif)),
+            ("shot.jpg", None),
+            ("shot.jpeg", None),
+            ("clip.mkv", None),
+            ("clip.webm", None),
+            ("notes.txt", None),
+            ("png.tmp", None),
+            ("no-extension", None),
+        ] {
+            assert_eq!(output_history_kind(Path::new(name)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn output_history_is_sorted_newest_first_and_deduplicated_by_path() {
+        let directory = PathBuf::from("MirrorDock-history");
+        let old = directory.join("old.png");
+        let same_time_a = directory.join("a.png");
+        let same_time_b = directory.join("b.gif");
+        let newest = directory.join("newest.mp4");
+        let items = vec![
+            output_history_test_item(&old, 10),
+            output_history_test_item(&same_time_b, 20),
+            output_history_test_item(&newest, 30),
+            output_history_test_item(&same_time_a, 20),
+            output_history_test_item(&newest, 30),
+        ];
+
+        let history = finalize_output_history(items);
+        let names: Vec<_> = history.iter().map(|item| item.file_name.as_str()).collect();
+        assert_eq!(names, ["newest.mp4", "a.png", "b.gif", "old.png"]);
+        assert_eq!(history.len(), 4, "同一路径在两个目录重合时只保留一项");
+    }
+
+    #[test]
+    fn output_history_serializes_frontend_camel_case_fields() {
+        let path = std::env::temp_dir().join("shot.png");
+        let expected_path = path.to_string_lossy().into_owned();
+        let item = output_history_test_item(&path, 1234);
+        let value = serde_json::to_value(item).unwrap();
+        assert_eq!(value["kind"], "screenshot");
+        assert_eq!(value["fileName"], "shot.png");
+        assert_eq!(value["path"], expected_path);
+        assert_eq!(value["bytes"], 7);
+        assert_eq!(value["modifiedMs"], 1234);
+        assert!(value.get("file_name").is_none());
+        assert!(value.get("modified_ms").is_none());
+    }
+
+    #[test]
+    fn output_history_scan_is_non_recursive_and_reports_real_metadata() {
+        let directory = scratch_dir("output-history-scan");
+        fs::create_dir_all(directory.join("nested")).unwrap();
+        fs::write(directory.join("shot.png"), b"png").unwrap();
+        fs::write(directory.join("clip.mp4"), b"mp4-data").unwrap();
+        fs::write(directory.join("animation.gif"), b"gif-data!").unwrap();
+        fs::write(directory.join("notes.txt"), b"ignore").unwrap();
+        fs::write(directory.join("nested").join("nested.png"), b"ignore").unwrap();
+        fs::create_dir(directory.join("directory.gif")).unwrap();
+
+        let items = scan_output_history_directory(&directory).unwrap();
+        assert_eq!(items.len(), 3);
+        let screenshot = items
+            .iter()
+            .find(|item| item.file_name == "shot.png")
+            .unwrap();
+        assert_eq!(screenshot.kind, OutputHistoryKind::Screenshot);
+        assert_eq!(screenshot.bytes, 3);
+        assert!(screenshot.modified_ms > 0);
+        assert_eq!(
+            screenshot.path,
+            directory.join("shot.png").to_string_lossy().into_owned()
+        );
+        assert!(items.iter().all(|item| item.file_name != "nested.png"));
+        assert!(items.iter().all(|item| item.file_name != "directory.gif"));
+
+        let missing = directory.join("does-not-exist");
+        assert!(scan_output_history_directory(&missing).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn output_history_delete_path_validation_rejects_traversal_and_other_locations() {
+        let base = scratch_dir("output-history-path-validation");
+        let screenshots = base.join("Pictures").join("MirrorDock");
+        let recordings = base.join("Videos").join("MirrorDock");
+        let directories = vec![screenshots.clone(), recordings.clone()];
+
+        let (root, name, kind) =
+            validate_output_history_path(&screenshots.join("shot.PNG"), &directories).unwrap();
+        assert_eq!(root, screenshots);
+        assert_eq!(name, "shot.PNG");
+        assert_eq!(kind, OutputHistoryKind::Screenshot);
+        assert!(validate_output_history_path(&recordings.join("clip.gif"), &directories).is_ok());
+
+        let invalid = [
+            PathBuf::from("shot.png"),
+            screenshots.join("nested").join("shot.png"),
+            screenshots.join("shot.jpg"),
+            screenshots.join("..").join("outside.png"),
+            base.join("outside.png"),
+            screenshots.clone(),
+        ];
+        for path in invalid {
+            let error = validate_output_history_path(&path, &directories).unwrap_err();
+            assert_eq!(error.code, "output_history_path_invalid", "{path:?}");
+        }
+    }
+
+    #[test]
+    fn output_history_delete_only_removes_validated_direct_files() {
+        let base = scratch_dir("output-history-delete");
+        let screenshots = base.join("Pictures").join("MirrorDock");
+        let recordings = base.join("custom-recordings");
+        fs::create_dir_all(&screenshots).unwrap();
+        fs::create_dir_all(&recordings).unwrap();
+        let directories = vec![screenshots.clone(), recordings.clone()];
+        let sessions = SessionStore::default();
+
+        let screenshot = screenshots.join("shot.png");
+        let gif = recordings.join("animation.gif");
+        let recording = recordings.join("clip.mp4");
+        fs::write(&screenshot, b"png").unwrap();
+        fs::write(&gif, b"gif").unwrap();
+        fs::write(&recording, b"mp4").unwrap();
+
+        for path in [&screenshot, &gif, &recording] {
+            delete_output_history_path(&path.to_string_lossy(), &directories, &sessions).unwrap();
+            assert!(!path.exists(), "{path:?} 应被删除");
+        }
+
+        let outside = base.join("outside.png");
+        let traversal = screenshots.join("..").join("..").join("outside.png");
+        let notes = screenshots.join("notes.txt");
+        let nested = screenshots.join("nested");
+        let nested_image = nested.join("nested.png");
+        fs::write(&outside, b"keep").unwrap();
+        fs::write(&notes, b"keep").unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(&nested_image, b"keep").unwrap();
+
+        for path in [&outside, &traversal, &notes, &nested_image] {
+            let error =
+                delete_output_history_path(&path.to_string_lossy(), &directories, &sessions)
+                    .unwrap_err();
+            assert_eq!(error.code, "output_history_path_invalid");
+            assert!(path.exists(), "{path:?} 不得被删除");
+        }
+
+        let missing = screenshots.join("missing.gif");
+        let error = delete_output_history_path(&missing.to_string_lossy(), &directories, &sessions)
+            .unwrap_err();
+        assert_eq!(error.code, "output_history_missing");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn an_unauthorized_device_is_refused_before_any_screen_is_read() {
         let directory = scratch_dir("screenshot-unauthorized");
@@ -17490,7 +17898,7 @@ mod tests {
             vec![None],
             "没开录制时不得给镜像进程传任何录制路径"
         );
-        assert!(current_recording_with(&store).unwrap().is_none());
+        assert!(current_recording_for_serial_with(&store, None).unwrap().is_none());
     }
 
     #[test]
@@ -17543,11 +17951,32 @@ mod tests {
             "录制路径必须原样交给独立录制进程，不能由前端拼本机路径"
         );
 
-        let recording = current_recording_with(&store).unwrap().unwrap();
+        let recording = current_recording_for_serial_with(&store, None).unwrap().unwrap();
         assert_eq!(recording.file_name, "MirrorDock-20260928-171825.mp4");
         assert!(recording.active, "录制进程还在跑，录像就还在写");
 
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn current_recording_for_serial_never_falls_back_to_another_device() {
+        let store = SessionStore::default();
+        attach_test_recording(&store, "phone-a", Path::new("/tmp/a.mp4"));
+        attach_test_recording(&store, "phone-b", Path::new("/tmp/b.mp4"));
+
+        let recording = current_recording_for_serial_with(&store, Some("phone-b"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(recording.serial, "phone-b");
+        assert_eq!(recording.file_name, "b.mp4");
+        assert!(recording.active);
+
+        assert!(
+            current_recording_for_serial_with(&store, Some("phone-missing"))
+                .unwrap()
+                .is_none(),
+            "指定设备没有录制条目时不得返回另一台设备的录制状态"
+        );
     }
 
     #[test]
@@ -17961,7 +18390,7 @@ mod tests {
             "显示进程只启动一次，开录不得重启它"
         );
         assert!(
-            current_recording_with(&store).unwrap().unwrap().active,
+            current_recording_for_serial_with(&store, None).unwrap().unwrap().active,
             "录制中状态由独立录制进程决定"
         );
 
@@ -17972,7 +18401,7 @@ mod tests {
         let stopped = stop_recording_with(&store, None).unwrap().unwrap();
         assert!(!stopped.active);
         assert_eq!(starts.lock().unwrap().len(), 1, "停录也不重启显示进程");
-        assert!(!current_recording_with(&store).unwrap().unwrap().active);
+        assert!(!current_recording_for_serial_with(&store, None).unwrap().unwrap().active);
         let _ = recorder_starts; // FakeMirror::start_recorder 的调用记录在集成路径断言
 
         let _ = fs::remove_dir_all(&directory);
