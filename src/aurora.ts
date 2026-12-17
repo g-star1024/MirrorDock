@@ -247,6 +247,20 @@ function stamp() {
   return new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
 }
 
+async function wakeDevice() {
+  const device = requireDevice();
+  if (!device || busyAction) return;
+  busyAction = "wake";
+  try {
+    await invoke("wake_device", { serial: device.serial });
+    runtime?.toast("唤醒指令已执行；不会自动解除安全锁屏。", "ok");
+  } catch (error) {
+    runtime?.toast(message(error, "无法点亮手机屏幕；请确认设备已连接并授权。"), "danger");
+  } finally {
+    busyAction = "";
+  }
+}
+
 async function screenshot() {
   const device = requireDevice();
   if (!device || busyAction) return;
@@ -469,7 +483,7 @@ const legacyActions = new Map<string, string>([
   ["grant-notifications", "notify"], ["notification-settings", "settings"],
   ["open-phone", "notify"], ["reply-notification", "notify"],
   ["preview-diagnostic", "help"], ["export-diagnostic", "help"], ["diagnostic-runtime", "help"],
-  ["activate", "pro"], ["choose-dir", "settings"], ["wake", "info"], ["clipboard", "files"],
+  ["activate", "pro"], ["choose-dir", "settings"], ["clipboard", "files"],
 ]);
 
 function installActionBridge() {
@@ -498,6 +512,7 @@ function installActionBridge() {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (action === "screenshot") { void screenshot(); return; }
+    if (action === "wake") { void wakeDevice(); return; }
     if (action === "toggle-record") { void toggleRecord(); return; }
     if (action === "toggle-mirror") { void toggleMirror(); return; }
     if (action === "refresh-devices" || action === "discover") { void refreshDevices(true); return; }

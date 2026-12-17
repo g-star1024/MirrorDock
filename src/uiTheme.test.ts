@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import auroraHtml from "../aurora.html?raw";
 import {
   UI_THEME_STORAGE_KEY,
   UI_THEMES,
@@ -45,6 +46,46 @@ describe("ui theme preference", () => {
     expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe("dark");
     applyUiTheme("a");
     expect(document.documentElement.dataset.theme).toBe("a");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+});
+
+const auroraBootstrap = auroraHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+
+describe("Aurora first-paint theme bootstrap", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.palette;
+    document.documentElement.style.colorScheme = "";
+    document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", "light");
+  });
+
+  function applyBootstrap() {
+    new Function(auroraBootstrap)();
+  }
+
+  it("defaults to the light glass theme without stored preferences", () => {
+    applyBootstrap();
+    expect(document.documentElement.dataset.palette).toBe("e");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe("light");
+  });
+
+  it("migrates only the legacy dark preference to Midnight", () => {
+    localStorage.setItem("md-pc-proto-theme", "dark");
+    applyBootstrap();
+    expect(document.documentElement.dataset.palette).toBe("b");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("lets the saved palette override a conflicting legacy color scheme", () => {
+    localStorage.setItem("md-pc-proto-theme", "dark");
+    localStorage.setItem("md-pc-proto-palette", "c");
+    applyBootstrap();
+    expect(document.documentElement.dataset.palette).toBe("c");
+    expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.style.colorScheme).toBe("light");
   });
 });

@@ -2359,3 +2359,11 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **备份、覆盖安装与启动**：安装前未发现活动 MirrorDock/scrcpy 会话；0.4.67 经 `ditto` 备份至 `/tmp/MirrorDock-0.4.67-install-backup.app` 并核对版本，目标原先不存在、未覆盖既有备份。随后用已核验 DMG 覆盖 `/Applications/MirrorDock.app`，仅对该包移除 quarantine；安装后 plist 两项版本均为 0.4.68。应用成功启动，当前主进程为 `/Applications/MirrorDock.app/Contents/MacOS/mirrordock`（AX 观察时 PID `56514`），近 30 分钟未发现新增 MirrorDock 崩溃报告。
 - **安装后只读核验**：内置 adb 读取到 **1 台**真实设备，`M2104K10AC` 状态 `device`。AX 语义树确认窗口 URL 为 `tauri://localhost/aurora.html`、状态栏 `MirrorDock 0.4.68`，设备显示“已授权 / USB 直连”、99% 电量与 107G 存储；首页当前无进行中镜像，最近任务为空，未出现示例传输记录或虚构通知。该轮未开始镜像、录制、文件传输、APK 操作、配对修改或通知操作。
 - **签名与未完成边界**：`codesign -dv` 报告 `code object is not signed at all`，`spctl -a -vv` 报告 `rejected` / `source=no usable signature`；不得宣称 Apple 签名、公证或 Gatekeeper 通过。本轮只完成首页 AX 只读观察，**未做安装包内逐页视觉验收，也未完成真机镜像、文件、通知、安装、虚拟屏与多设备完整功能冒烟**；不能据此宣称上述能力已在 0.4.68 安装包中全部验收。
+
+## X10-234 修复 Aurora 主题错乱与屏幕唤醒回退旧版（2026-12-17，完成）
+
+- **根因**：Aurora 的 `data-theme`（明暗变量）与 `data-palette`（a-e 具体主题）是两套状态，但旧运行时每次初始化都把 `themeKey` 固定为 `e`，只从 `md-pc-proto-theme` 恢复明暗；`applyTheme()` 对 a/c/e 又保留旧明暗值，导致旧 dark 文字变量与浅色玻璃表面共存。选择具体主题时没有持久化 palette，设置卡的 `active`、`aria-pressed` 和“当前”标记还全部写死为 `e`，因此刷新后回到玻璃主题且选中状态失真。
+- **主题修复**：`aurora.html` 首屏内联脚本在绘制前读取并校验 `md-pc-proto-palette`；无 palette 时把旧 `md-pc-proto-theme=dark` 迁移为 `b/dark`，其余默认 `e/light`，已有合法 palette 优先于冲突的旧明暗值。运行时统一由 theme key 推导 `data-theme`、根节点 `color-scheme` 与 meta，切换/循环均同步写入两项存储；设置页选中态改为当前 `state.themeKey`。`src/uiTheme.test.ts` 新增 3 个首屏迁移回归测试，未混用 legacy 的 `mirrordock.uiTheme` 存储契约。
+- **唤醒回退修复**：首页“屏幕唤醒”原先经 `legacyActions` 打开 `legacy.html#info`，并非执行唤醒。`src/aurora.ts` 现在直接调用既有真实 Tauri 命令 `wake_device({ serial })`，成功提示“不会自动解除安全锁屏”，失败显示真实错误；不再为 `wake` 做旧版页面跳转。
+- **验证**：`pnpm exec tsc --noEmit`、串行 `pnpm vitest run --no-file-parallelism --reporter=dot`（11 个文件 **246/246**，较上轮新增 3 个主题测试）、`pnpm build`、`git diff --check` 全部通过。另用独立 browser context 和隔离端口对生产构建执行 headless Chromium 检查 **11/11**：默认、旧 dark 迁移、palette 优先级、a-e 逐一点击与刷新持久化、唯一 active/aria-pressed/“当前”、顶栏完整循环均通过；文字对背景对比度最低 **13.18:1**，文字对表面（考虑半透明合成）最低 **14.45:1**，次级文字对背景最低 **6.73:1**，均超过 4.5:1；无未捕获页面错误。唤醒流程使用 mock Tauri IPC 验证只调用一次 `wake_device`、serial 正确且 800ms 后仍停留 Aurora，没有导航到 legacy。
+- **边界**：浏览器验证在后台完成，未操作或重启用户正在使用的 MirrorDock、Chrome、鼠标和键盘，也未向真实手机发送唤醒指令。本轮修复验证时**未做已安装 0.4.68 包内视觉验收和真机唤醒冒烟**，也尚未改版本号、发布或覆盖安装；提交与发布结果由后续发布记录补充。
