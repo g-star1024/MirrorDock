@@ -16,7 +16,7 @@ export const UI_THEMES: readonly UiThemeMeta[] = [
   { key: "b", label: "深空 Midnight", description: "石墨黑与信号绿，低干扰深色工作台", colorScheme: "dark" },
   { key: "c", label: "磁贴 Prism", description: "分类粉彩色，强调紫", colorScheme: "light" },
   { key: "d", label: "留白 Paper", description: "细线无阴影，内容优先", colorScheme: "light" },
-  { key: "e", label: "玻璃 Aurora", description: "光斑背景，毛玻璃浮层", colorScheme: "light" },
+  { key: "e", label: "玻璃光斑", description: "光斑背景，毛玻璃浮层", colorScheme: "light" },
 ] as const;
 
 export function isUiThemeKey(value: unknown): value is UiThemeKey {

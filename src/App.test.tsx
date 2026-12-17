@@ -687,7 +687,7 @@ describe("App rendering", () => {
     await waitFor(() => expect(document.querySelectorAll(".quick-grid .quick-tile")).toHaveLength(8));
     expect(screen.getByRole("heading", { name: "最近任务" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "设备健康" })).toBeInTheDocument();
-    expect(screen.getByText(/只显示系统与本机引擎的真实状态/)).toBeInTheDocument();
+    expect(screen.getByText(/系统与本机引擎状态/)).toBeInTheDocument();
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "文件中心" }));
     fireEvent.click(screen.getByRole("tab", { name: "手机存储" }));
@@ -720,10 +720,10 @@ describe("App rendering", () => {
 
   it("coverage_index_lists_real_views_and_jumps_to_desktop_settings", async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "功能覆盖索引" }));
-    expect(await screen.findByRole("heading", { name: "功能覆盖索引" })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "全部功能" })[0]);
+    expect(await screen.findByRole("heading", { name: "全部功能" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^设置 ·/ })).toHaveLength(8);
-    const search = screen.getByRole("textbox", { name: "搜索功能覆盖" });
+    const search = screen.getByRole("textbox", { name: "搜索全部功能" });
     fireEvent.change(search, { target: { value: "桌面模式" } });
     fireEvent.click(screen.getByRole("button", { name: /设置 · 设备与桌面模式/ }));
     await screen.findByRole("heading", { name: "设置" });

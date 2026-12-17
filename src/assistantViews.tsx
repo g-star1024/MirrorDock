@@ -55,7 +55,7 @@ export const ASSISTANT_GROUPS: {
 ];
 
 export const ASSISTANT_VIEWS: Record<AssistantViewKey, AssistantViewMeta> = {
-  home: { key: "home", title: "设备中心", subtitle: "本机设备总览 · 真实连接状态", action: "连接设备" },
+  home: { key: "home", title: "设备中心", subtitle: "本机设备总览 · 连接状态", action: "连接设备" },
   connect: { key: "connect", title: "连接与授权", subtitle: "USB / 无线 ADB / 扫码配对", action: "连接设备" },
   info: { key: "info", title: "设备信息", subtitle: "只读诊断摘要 · 不上传", action: "复制诊断摘要" },
   multi: { key: "multi", title: "多端与会话", subtitle: "查看在线设备和镜像会话，避免重复启动。", action: "刷新设备" },
@@ -195,7 +195,7 @@ function AssistantSectionView({ section, filter }: { section: AssistantSection; 
             <div className="empty state-empty" role="status" aria-live="polite">
               <span className="state-spinner" aria-hidden="true" />
               <h3>正在读取</h3>
-              <p>{section.loadingText ?? "正在获取真实数据，请稍候。"}</p>
+              <p>{section.loadingText ?? "正在读取，请稍候。"}</p>
             </div>
           ) : section.error && rows.length === 0 ? (
             <div className="empty state-empty state-empty-error" role="alert">
@@ -212,7 +212,7 @@ function AssistantSectionView({ section, filter }: { section: AssistantSection; 
             <div className="empty state-empty">
               <span className="empty-icon" aria-hidden="true">∅</span>
               <h3>{query ? "没有匹配内容" : "暂时没有数据"}</h3>
-              <p>{query ? `没有符合「${filter.trim()}」的记录，请更换关键词。` : section.empty ?? "这里会在有真实数据后显示内容。"}</p>
+              <p>{query ? `没有符合「${filter.trim()}」的记录，请更换关键词。` : section.empty ?? "暂无可显示的内容。"}</p>
             </div>
           ) : (
             <div className="table-wrap" role="region" aria-labelledby={tableTitleId} tabIndex={0}>

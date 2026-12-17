@@ -508,7 +508,7 @@ function installActionBridge() {
       return;
     }
     if (action === "keymap" || action === "keymap-demo") {
-      runtime?.toast("按键映射入口已隐藏；已有方案与数据仍保留在本机。");
+      runtime?.toast("按键映射当前不可用；已有方案与数据仍保留在本机。");
       return;
     }
     if (action === "open-legacy") { openLegacy(act.dataset.view || "home"); return; }
@@ -531,10 +531,10 @@ function installActionBridge() {
       runtime?.render();
       return;
     }
-    if (action === "refresh-files") { openLegacy("files", "完整文件列表与取回操作已在文件中心打开。"); return; }
+    if (action === "refresh-files") { openLegacy("files", "文件中心已打开。"); return; }
     const view = legacyActions.get(action);
-    if (view) { openLegacy(view, "该操作的完整表单和设备状态已在保留的业务界面打开。"); return; }
-    runtime?.toast("该动作尚未接入 Aurora；请从全功能索引打开完整业务页面。", "warn");
+    if (view) { openLegacy(view, "正在打开对应功能页面。"); return; }
+    runtime?.toast("当前页面暂不支持该操作。", "warn");
   }, true);
 
   document.addEventListener("click", (event) => {
@@ -574,7 +574,7 @@ function installActionBridge() {
     event.stopImmediatePropagation();
     const files = event.dataTransfer?.files.length ?? 0;
     if (!files) return;
-    openLegacy("files", `已接收 ${files} 个文件；请在完整文件中心确认发送目标。`);
+    openLegacy("files", "请在文件中心选择要发送的文件。");
   }, true);
 }
 
@@ -596,7 +596,7 @@ async function boot() {
     await new Promise((resolve) => window.setTimeout(resolve, 50));
   }
   const w = window.__AURORA_INTERNAL__;
-  if (!w) throw new Error("Aurora prototype runtime did not initialize");
+  if (!w) throw new Error("界面运行时未初始化，请重新打开 MirrorDock。");
   runtime = {
     state: w.state, apps: w.getApps(), activities: w.getActivities(),
     nav: w.nav, render: w.render, renderSession: w.renderSession,
@@ -623,10 +623,6 @@ async function boot() {
   }).catch(() => { /* companion events unavailable outside Tauri or before registration */ });
   exposeTestApi();
   document.querySelector(".prototype-bar")?.setAttribute("data-mode", "live");
-  const barNote = document.querySelector(".proto-note");
-  if (barNote) barNote.textContent = "真实运行模式 · 仅显示 ADB / 系统 API 返回值 · 不执行演示操作";
-  const protoTag = document.querySelector(".proto-tag");
-  if (protoTag) protoTag.textContent = "Aurora · 正式数据";
   await refreshDevices();
   if (runtime.state.view === "apps") void refreshApps(false);
   void getVersion().then((version) => {

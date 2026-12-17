@@ -1175,7 +1175,7 @@ const SETTINGS_GROUPS: { key: SettingsGroupKey; label: string; note: string; ico
 ];
 
 const SETTINGS_SEARCH_ALIASES: Record<SettingsGroupKey, string> = {
-  appearance: "主题 外观 深色 浅色 Aurora",
+  appearance: "主题 外观 深色 浅色 光斑",
   general: "开机 自启 托盘 Dock 关闭 重连 自动重连 截图目录 录像目录",
   mirror: "音频 声音 麦克风 UHID 键盘 画质 帧率 编码 摄像头 触摸 只读 剪贴板 唤醒 全屏 置顶 录制",
   desktop: "虚拟屏 桌面模式 启动应用 display 恢复桌面",
@@ -5764,7 +5764,7 @@ function App() {
                   ) : storageBusy ? (
                     <div role="status"><p className="setting-desc">正在统计公共存储顶层目录…</p><Skeleton height={232} /></div>
                   ) : (
-                    <div className="inline-empty"><strong>{readySerial ? "暂无目录分析数据" : "连接设备后读取存储"}</strong><span>{deviceControlError ?? "只显示真实返回的目录与大小，不生成示例占用。"}</span></div>
+                    <div className="inline-empty"><strong>{readySerial ? "暂无目录分析数据" : "连接设备后读取存储"}</strong><span>{deviceControlError ?? "连接并授权手机后，可读取各目录的占用大小。"}</span></div>
                   )}
                   <div className="phone-search-row">
                     <input
@@ -6737,7 +6737,7 @@ function App() {
                     </table>
                   </div>
                   <div className="row transfer-foot">
-                    <span className="small muted">文件通道不依赖镜像会话；读取失败会明确显示，不会伪装成空目录。</span>
+                    <span className="small muted">文件通道不依赖镜像会话；读取失败时会显示错误，只有读取成功且目录为空时才显示空目录。</span>
                     <span className="spacer" />
                     <button type="button" className="btn btn-sm" onClick={() => void openFetchedFolder()}>打开下载目录</button>
                   </div>
@@ -7203,9 +7203,9 @@ function App() {
                     <span className={`empty-icon${galleryBusy ? " state-spinner" : ""}`} aria-hidden="true">{galleryBusy ? "" : "▧"}</span>
                     <h3>{!transferDeviceSerial ? "连接手机后浏览相册" : galleryItems === null ? (galleryBusy ? "正在读取相册媒体库" : "尚未读取相册媒体库") : "没有符合筛选的媒体"}</h3>
                     <p>{!transferDeviceSerial
-                      ? "连接并授权手机后自动读取图片和视频；不会用示例照片填充。"
+                      ? "连接并授权手机后，会自动读取图片和视频。"
                       : galleryItems === null
-                        ? "连接设备后会自动读取，也可以点“刷新”重新获取真实媒体清单。"
+                        ? "连接设备后会自动读取，也可以点击“刷新”重新读取媒体列表。"
                         : "试试切换图片/视频类型、清除文件名或目录关键词。"}</p>
                     {!transferDeviceSerial ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("connect")}>打开连接与授权</button> : galleryItems !== null && galleryQuery && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGalleryQuery("")}>清除搜索</button>}
                   </div>
@@ -7664,7 +7664,7 @@ function App() {
                     <input type="checkbox" aria-label="本机保留通知" checked={notifyKeep} onChange={() => toggleNotifyKeep()} />
                   </label>
                 </div>
-                <p className="hint notify-capacity-note">按天清理与磁盘容量统计尚未启用；当前仅执行最多 50 条的本机保留策略，不显示估算占用。</p>
+                <p className="hint notify-capacity-note">本机最多保留最近 50 条通知。</p>
               </>
             ),
           },
@@ -7741,7 +7741,7 @@ function App() {
     {
       id: "coverage-index",
       icon: <NavIcon d="M4 5h16M4 12h16M4 19h10" />,
-      label: "功能覆盖索引",
+      label: "全部功能",
       hint: "导航",
       keywords: "全部功能 页面 索引 桌面模式 镜像设置",
       run: () => setCoverageOpen(true),
@@ -7840,7 +7840,7 @@ function App() {
         {/* X10-153：标题栏按重构预览 1:1——brand-mark「MD」+ MirrorDock，无副标题；右侧为 pill + 图标按钮。 */}
         <div className="title-brand">
           <span className="brand-mark" aria-hidden="true">M</span>
-          <span className="brand-text"><strong>MirrorDock</strong><small>AURORA WORKSPACE</small></span>
+          <span className="brand-text"><strong>MirrorDock</strong><small>MIRRORDOCK PC</small></span>
         </div>
         <button
           type="button"
@@ -7854,7 +7854,7 @@ function App() {
         </button>
         <div className="title-right">
           <button type="button" className="btn btn-secondary btn-sm title-session-btn" onClick={() => openView("mirror")}>会话控制</button>
-          <button type="button" className="icon-btn title-coverage-btn" aria-label="功能覆盖索引" title="功能覆盖索引" onClick={() => setCoverageOpen(true)}><NavIcon d="M4 5h16M4 12h16M4 19h10" /></button>
+          <button type="button" className="icon-btn title-coverage-btn" aria-label="全部功能" title="全部功能" onClick={() => setCoverageOpen(true)}><NavIcon d="M4 5h16M4 12h16M4 19h10" /></button>
           <span className="title-device-pill" title={topbarStatus}>
             <span className={`status-dot ${readyDevice ? "ready" : sessionActive ? "ready" : "idle"}`} aria-hidden="true" />
             <span>{currentDeviceLabel ?? topbarStatus}</span>
@@ -7985,8 +7985,8 @@ function App() {
               <button
                 className="icon-btn"
                 type="button"
-                aria-label="返回 Aurora 工作区"
-                title="返回 Aurora 工作区"
+                aria-label="返回设备中心"
+                title="返回设备中心"
                 onClick={() => { window.location.href = `/aurora.html#${AURORA_TOOL_VIEWS.includes(view) ? "tools" : view}`; }}
               >
                 <NavIcon d="M4 5h16v14H4zM9 5v14M13 9l3 3-3 3" />
@@ -8150,7 +8150,7 @@ function App() {
               <section className="capture-action-card">
                 <span className="capture-action-icon"><NavIcon d="M4 7h3l1.5-2h7L17 7h3v12H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" /></span>
                 <h2>截图</h2>
-                <p>通过 ADB 保存真实 PNG。这里只显示本次运行最新一张，历史文件请打开本机图片目录。</p>
+                <p>通过 ADB 保存当前屏幕的 PNG。这里只显示本次运行最新一张，历史文件请打开本机图片目录。</p>
                 <div className="action-row">
                   <button type="button" className="btn btn-primary" onClick={() => { if (readyDevice) void captureScreen(readyDevice.serial); else openView("connect"); }} disabled={screenshotBusy}>{screenshotBusy ? "截图中…" : "立即截图"}</button>
                   <button type="button" className="btn btn-secondary" onClick={() => void revealCapture()} disabled={!screenshot}>打开文件夹</button>
@@ -8159,7 +8159,7 @@ function App() {
               <section className="capture-action-card">
                 <span className="capture-action-icon"><NavIcon d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" /></span>
                 <h2>MP4 录制</h2>
-                <p>独立 scrcpy 录制进程，只显示本次运行最新一段；不虚构时长、大小或历史缩略图。</p>
+                <p>独立 scrcpy 录制进程；这里只显示本次运行最新一段，历史文件可在输出目录查看。</p>
                 <div className="action-row">
                   <button type="button" className={`btn ${recording?.active ? "btn-danger" : "btn-primary"}`} onClick={() => void toggleRecording()} disabled={recordingBusy}>{recordingBusy ? "处理中…" : recording?.active ? "结束录制" : "开始录制"}</button>
                   <button type="button" className="btn btn-secondary" onClick={() => void revealRecording()} disabled={!recording}>打开文件夹</button>
@@ -8170,7 +8170,7 @@ function App() {
           {fileTab === "activity" && ["files", "fileman", "album"].includes(view) ? (
             <section className="card aurora-activity-page" aria-label="本次文件与设备操作">
               <div className="section-head">
-                <div><h2>本次操作</h2><p className="muted small">仅保留本次运行最近 8 条，不持久化；统一传输历史尚未上线。</p></div>
+                <div><h2>本次操作</h2><p className="muted small">仅保留本次运行最近 8 条，不持久化。</p></div>
                 <span className="spacer" />
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => openView("files")}>返回传输</button>
               </div>
@@ -8599,7 +8599,7 @@ function App() {
               </aside>
             </div>
             <section className="aurora-health-section" aria-labelledby="health-title">
-              <div className="section-head"><h2 id="health-title">设备健康</h2><span className="muted small">只显示系统与本机引擎的真实状态</span><span className="spacer" /><button className="text-button" type="button" onClick={() => openView("info")}>全部设备信息 →</button></div>
+              <div className="section-head"><h2 id="health-title">设备健康</h2><span className="muted small">系统与本机引擎状态</span><span className="spacer" /><button className="text-button" type="button" onClick={() => openView("info")}>全部设备信息 →</button></div>
               <div className="health-grid">
                 {[
                   { label: "USB 调试与设备授权", value: readyDevice ? "设备已就绪，可镜像与管理文件" : "未检测到已授权设备", ok: Boolean(readyDevice), action: () => openView("connect"), actionLabel: "去检查" },
@@ -8978,8 +8978,8 @@ function App() {
               {settingsQuery.trim() && !SETTINGS_GROUPS.some((group) => settingsGroupMatchesQuery(group, settingsQuery)) ? (
                 <div className="empty state-empty settings-no-results">
                   <h2>没有匹配的设置分组</h2>
-                  <p>试试“音频”“虚拟屏”“激活”或“诊断”。具体设置项也可以从功能覆盖索引逐项查找。</p>
-                  <div className="action-row"><button type="button" className="btn btn-secondary" onClick={() => setSettingsQuery("")}>清除搜索</button><button type="button" className="btn btn-secondary" onClick={() => setCoverageOpen(true)}>打开功能覆盖索引</button></div>
+                  <p>试试“音频”“虚拟屏”“激活”或“诊断”。具体设置项也可以从全部功能逐项查找。</p>
+                  <div className="action-row"><button type="button" className="btn btn-secondary" onClick={() => setSettingsQuery("")}>清除搜索</button><button type="button" className="btn btn-secondary" onClick={() => setCoverageOpen(true)}>打开全部功能</button></div>
                 </div>
               ) : <div className="settings-content">
             {settingsGroup === "appearance" && (
@@ -9168,7 +9168,7 @@ function App() {
                 <div className="setting-row">
                   <div className="setting-info">
                     <span className="setting-name">会话期间保持手机唤醒</span>
-                    <span className="setting-desc">镜像进行中手机不会自动熄屏，也不会变暗，锁屏页有充足时间输入解锁密码。USB 与无线均生效（无线依靠 scrcpy 保持唤醒，不会伪造充电状态，状态栏不会显示充电中）；屏幕即将变暗时也会自动恢复亮度；会话结束即恢复原设置。</span>
+                    <span className="setting-desc">镜像进行中手机不会自动熄屏，也不会变暗，锁屏页有充足时间输入解锁密码。USB 与无线均生效；无线连接期间状态栏不会显示“充电中”。屏幕即将变暗时也会自动恢复亮度；会话结束即恢复原设置。</span>
                   </div>
                   <label className="setting-toggle"><input type="checkbox" aria-label="会话期间保持手机唤醒" checked={options.keep_awake} onChange={e => updateOptions({...options, keep_awake: e.target.checked})} /></label>
                 </div>
@@ -9695,7 +9695,7 @@ function App() {
           {view === "multi" && (
             <section className="ctx-block">
               <h3>多端操作边界</h3>
-              <p className="ctx-note">每台设备使用各自的真实连接与镜像会话。截图按设备序列号命名；「结束全部」只停止本应用启动且仍可追踪的会话，不会操作其他设备上的应用数据。</p>
+              <p className="ctx-note">每台设备使用各自的连接与镜像会话。截图按设备序列号命名；「结束全部」只停止本应用启动且仍可追踪的会话，不会操作其他设备上的应用数据。</p>
             </section>
           )}
           {view === "mirror" && (
@@ -9716,8 +9716,8 @@ function App() {
           )}
           {view === "present" && (
             <section className="ctx-block">
-              <h3>演示边界</h3>
-              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。窗口移动：macOS 需「辅助功能」权限，Linux 需 xdotool，Windows 无需额外配置（见演示指南），不伪装。</p>
+              <h3>使用限制与准备</h3>
+              <p className="ctx-note">画面全屏投到外部显示器；可开启手机麦克风采集、管理演示文稿并逐张投屏、在镜像窗口上叠加激光笔 / 白板标注，并把多台设备的镜像窗口按网格排列。窗口移动：macOS 需「辅助功能」权限，Linux 需 xdotool，Windows 无需额外配置。</p>
             </section>
           )}
         </section>
@@ -9730,12 +9730,12 @@ function App() {
           <div className="session-dialog-mask" onClick={(event) => { if (event.target === event.currentTarget) setCoverageOpen(false); }}>
             <section className="session-dialog coverage-dialog" role="dialog" aria-modal="true" aria-labelledby="coverage-title">
               <header className="session-dialog-head">
-                <div><h2 id="coverage-title">功能覆盖索引</h2><p>从实际页面元数据生成；点击条目直达。这里不包含原型中尚未实现的建议新增能力。</p></div>
+                <div><h2 id="coverage-title">全部功能</h2><p>按页面、设置和操作查找功能，点击条目即可前往。</p></div>
                 <span className="spacer" />
-                <button type="button" className="icon-btn" aria-label="关闭功能覆盖索引" onClick={() => setCoverageOpen(false)}>×</button>
+                <button type="button" className="icon-btn" aria-label="关闭全部功能" onClick={() => setCoverageOpen(false)}>×</button>
               </header>
               <div className="coverage-body">
-                <input className="input coverage-search" value={coverageQuery} onChange={(event) => setCoverageQuery(event.target.value)} placeholder="搜索页面、说明或设置分组" aria-label="搜索功能覆盖" autoFocus />
+                <input className="input coverage-search" value={coverageQuery} onChange={(event) => setCoverageQuery(event.target.value)} placeholder="搜索页面、说明或设置分组" aria-label="搜索全部功能" autoFocus />
                 <div className="coverage-grid">
                   {(Object.keys(ASSISTANT_VIEWS) as AssistantViewKey[]).filter((key) => key !== "mirror" && !HIDDEN_ASSISTANT_VIEWS.has(key) && `${ASSISTANT_VIEWS[key].title} ${ASSISTANT_VIEWS[key].subtitle}`.toLowerCase().includes(coverageQuery.trim().toLowerCase())).map((key) => (
                     <button type="button" key={key} className="coverage-item" onClick={() => { setCoverageOpen(false); openView(key); }}>
