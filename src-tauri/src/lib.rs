@@ -9434,10 +9434,7 @@ fn export_apk(
     serial: String,
     package: String,
 ) -> Result<ApkExportReceipt, AppError> {
-    let directory = match transfer_download_dir(&app) {
-        Ok(dir) => dir.join("APK"),
-        Err(error) => return Err(error),
-    };
+    let directory = transfer_download_dir(&app)?.join("APK");
     let result = export_apk_with(&runtimes, &directory, serial.clone(), package.clone());
     log.record_outcome("apk_export", result.as_ref().err(), &[&serial, &package]);
     result
