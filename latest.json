@@ -1,23 +1,23 @@
 {
-  "version": "0.4.67",
-  "notes": "# MirrorDock v0.4.67-beta\n\n## 主题：移除 0.4.66 实机首屏残留的演示控件与固定计数\n\nv0.4.66-beta 已完成 Aurora 同源入口、真实设备/通知桥接、legacy 回退和按键映射入口隐藏，并成功发布、安装到本机。安装后的实际窗口检查发现：正式模式顶部仍显示“演示场景”选择器，文件传输记录、工具箱和 APK 队列仍有原型固定计数。\n\n本版仅修正这一边界：\n\n- 正式模式隐藏“演示场景”选择器；设计模式 `?design=1` 保留。\n- 正式模式移除“传输记录 6”“工具箱 8”“APK 安装队列 3”等无真实数据来源的固定计数。\n- 不改变设备、ADB、scrcpy、通知、文件、安装、Pro、配对或数据库逻辑。\n- 0.4.66 标签和 Release 保持不变，不移动已有标签；以 0.4.67 提供修复。\n\n## 验证\n\n- 正式模式全 11 个视图可渲染；文件四个分区均无示例文件，应用/工具无固定演示计数。\n- `tsc --noEmit`、`pnpm build`、`git diff --check` 通过；完整前端测试 243 项通过。\n- 设计模式继续保留原型控件，用于与原始 HTML 对照。\n\n## 已知边界\n\n本版仍不是真机全功能验收。文件目录/相册/传输历史、APK 完整队列、无线与伴侣配对、桌面虚拟屏和部分设置继续通过 legacy 操作；未完成的 Aurora 区域不显示演示数据。应用仍未做 Apple Developer 代码签名或公证。",
-  "pub_date": "2026-12-17T05:33:22Z",
+  "version": "0.4.68",
+  "notes": "# MirrorDock v0.4.68-beta\n\n## 主题：清理正式界面中的原型与设计说明文案\n\n本版继续沿用 Aurora 全功能界面（上传文件名标注 v3.1，文件内部标识为 v3.2），集中处理正式 live 模式中残留的原型工具条、设计复盘、迁移说明、内部实现依据和“未接入 / 待真机验证 / 不伪装”等开发期文案。\n\n主要变化：\n\n- 正式模式隐藏顶部原型工具条、场景选择器及设计说明，移除设计覆盖矩阵和 PC 功能复盘入口，并阻止直接访问对应页面。\n- 清理设备、文件、应用、通知、工具箱、设置、帮助、诊断和 Toast 中的演示数据说明与开发状态措辞。\n- “功能覆盖索引”更名为“全部功能”，保留原有真实功能导航；统一 MirrorDock 标题和“玻璃光斑”主题名称。\n- 旧整体重构预览不再随 `public/` 复制进发布包；设计模式 `?design=1` 仍保留完整原型数据、工具条和复盘能力。\n- 保留 ADB 授权、无线配对、通知使用权、Pro 限制、隐私策略、错误原因和必要的数据保留 / 空态说明。\n- 不改变 ADB、scrcpy、Tauri 命令、配对、通知、文件传输、安装、Pro 或数据库逻辑。\n\n## 验证\n\n- 完整前端测试 11 个文件、243 项全部通过。\n- Rust 测试 292 项全部通过，伴侣端静态交叉校验通过。\n- `tsc --noEmit`、`pnpm build`、`git diff --check` 通过。\n- 浏览器覆盖 9 个 Aurora 主视图、38 个默认 / 分区状态及命令面板、设置搜索；本轮设计元文案关键词扫描无命中，无页面脚本异常。\n- 正式模式直接加载 `#review` / `#coverage` 会回到首页，原型会话弹窗不会由 live 动作打开；设计模式相关能力保持可用。\n- 五处桌面版本字段已同步为 0.4.68。\n\n## 已知边界\n\n发布前验证仍以单元测试、构建和无真实设备 IPC 的浏览器渲染为主，不代表完成真机全功能冒烟。文件目录 / 相册 / 传输历史、APK 完整队列、无线与伴侣配对、桌面虚拟屏和部分设置继续通过 legacy 操作。应用仍未做 Apple Developer 代码签名或公证。",
+  "pub_date": "2026-12-17T09:38:32Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaStNdjNmSVJrcjMyaHl1bnRlb3Y4QktDbXpwN29HV3dJYkpnQjd4MVBkYWxRQnU4KzBiY3pjVlJrYlFIVWtZRVIyWVhBeGdwQVRZSEFKUGpsOVNqUmdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDg1MTk2CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjY3Ci9pYUxsaEJscmFLeXkxNnhjV1dNOXdiS0tvdzhtWEZJMmxMRkptMDRmMzVzeTFZL3ZxbkpVdlZiL1ZKNlc2VGNxOHJFWlV1S1NtSlBnTEk5YjEzWENRPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.67-beta/MirrorDock_0.4.67_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTkyOHNrK1l3MnYvcitJTFMzMFNCc2l0VlpScThXZE1nYjFuRCtucmo1QUdEOUNac1pNVmdBZDRUWDJxZVgvamNTazczN3Q2WjZJeDhKK3VxazJUU1F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAwMTI5CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjY4CnZDMmZhY1FiV3EvODlVbktpeWpQd1lSdmQxNEJIaytCdWJZUWxWazAvdUNPeWZqKzZEZ1FNZVFvVlVEa2tZNHpXdGdxYitZSzY1VGl4TUl3WVlFZ0N3PT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.68-beta/MirrorDock_0.4.68_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaS93M3BrcnhaWGFaV3V4cEhTWXdjbHdaNG5oSSs4cGYyRWFmbE1CVy9DSG8yNkUxYkVEZXVrcmo0QkYxRXB5enljVkNUTmg2L2tQWkZ0QjFKUDkwbXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDg1NTQ3CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjY3Ckx2NHVTUWs3WUQyR0p3dVJVb2hEQ2tTeXRVOVdodTFGZWJvYng4ejBSK0kvOFEwQ0lTWm1WN3FJZk1xQ0t0Y3hCMlMzZHhJM1FvWk1uQUpIOWdpbUNRPT0K",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.67-beta/MirrorDock_0.4.67_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTZGS2NwYWhwc3Jwd3VvT3lFRGExODZUdGh4QWlFV2tlY3VIaE1GQkduSmNGd2JzaDVQWEdMdkRVQVlVNzM1T25SdXRpTkIreWVBMWxQaDMxRnp1OVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAwMjU2CWZpbGU6TWlycm9yRG9jay5hcHAudGFyLmd6CXZlcnNpb246MC40LjY4Ckg5L2Y1aWZJTjNnMXFnUHBLcjlnVUpSNU5YbzA5L2NaNFYzK2xoVzZKWnhxNXNPejNWUWp1YUpLcmE1UG4reVFERWpzSDdScDFjVUlrVHRURW5reUFRPT0K",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.68-beta/MirrorDock_0.4.68_x64.app.tar.gz"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTZ2dmpNa1BZNVJQQitlbjRXSmk1aFgyZThpcS9ZVUdPN09tMkNzM0pyZFh6R3lVdTczV0Jlb3lJTDNJd2FNOGZBV0I2cU84VlQ1VUdYdDNmMitHTHdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDg1MzA1CWZpbGU6TWlycm9yRG9ja18wLjQuNjdfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNjcKUVk1MjdNWlJMOC93WGhvY0EzTkswdTdoMnZpdlEvU0NJV0NiVjRTYkwzVzVtaFN3WlZ1MEk2eUhIN0dHQUF1Z3BvMjV6K2dGQW5UY2d1WEorcktJRHc9PQo=",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.67-beta/MirrorDock_0.4.67_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTdoVS9KYlcvQm1meGZUMm1xSlpROEw1aElpR1hsZitRWW5HamU1bDBOT3RDdEpJY1hETXh5TjJBZ1BaL2hEYjhLSVVNQnhsZnAxWG9XMVRyRlF1ekFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAwMjA2CWZpbGU6TWlycm9yRG9ja18wLjQuNjhfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjQuNjgKOS9jSzU3NElpTGVwQmV4aUtOOUJDMEI3RUtLQWk5NGhReTRHaW53dVYrTFRsd09keWZZUXZVajh4VStuMUtkY2tGWWdhSjFmUlgvZG82dWc3YlVkQWc9PQo=",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.68-beta/MirrorDock_0.4.68_amd64.AppImage"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTFyLy90cEtOMEp0S0kzMG5mbDdjY1pJQnlKUDZNN1ozYjJZVlJESXQ5WHkveEpSdVhZL1NXYlI2djVXcnBjNVU5dHRKdUUrbWJXb0o1SHo5clFWSFFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDg1MzE1CWZpbGU6TWlycm9yRG9ja18wLjQuNjdfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC42NwpKSmx4b0o2SzVIbkdUSUNPWURzZ1JXbkZrNzllblR2Y1NBWlpMSmVNYlZaZSsrOWdXKzJnMEpxeWtJaFhGdlliSjlCa1dCenZZaWJFYzI4bk1Lc1ZDUT09Cg==",
-      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.67-beta/MirrorDock_0.4.67_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRd242a3ZOcjBLaTZhVko5SEgweDZlTGViTkNGeENVWlh2Vmc2cllMY25LM0k5Yk1uc3FINmpXQVFFZkozclg4MmJlaEhLS20yR3lzUWZGclViSkN5RmNWQlp5SldwSFFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAwMjEyCWZpbGU6TWlycm9yRG9ja18wLjQuNjhfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC42OAp2RTdnSTZsNFhtYjVWdWV5S1BnbU83U1ppcEtOU2dNc2pXMU9zeG11M3VaLzhGUlJVajlEU2NTcnlZekFsSTZXTHZWSENhbUtJek5NOEQvR0JqNXVCUT09Cg==",
+      "url": "https://github.com/g-star1024/MirrorDock/releases/download/v0.4.68-beta/MirrorDock_0.4.68_x64-setup.exe"
     }
   }
 }
