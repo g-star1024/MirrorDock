@@ -46,6 +46,20 @@ describe("Aurora navigation boundary", () => {
     expect(html).toContain("proxy.dispatchEvent(new MouseEvent('click'");
   });
 
+  it("keeps the direct appearance toggle outside the live command bridge", () => {
+    expect(html).toContain('data-action="toggle-appearance"');
+    expect(html).toContain("function toggleTheme()");
+    expect(html).toContain("target===system?'system':target");
+    expect(html).toContain("localStorage.removeItem('md-pc-proto-theme')");
+    expect(bridge).toMatch(/const native = new Set\(\[[^\]]*"toggle-appearance"/);
+  });
+
+  it("limits transient toasts without blocking workspace controls", () => {
+    expect(html).toContain('id="toast-region"');
+    expect(html).toContain("pointer-events:none");
+    expect(html).toContain("while(region.children.length>=3)region.firstElementChild?.remove()");
+  });
+
   it("keeps the migrated advanced workflows mounted in Aurora", () => {
     for (const view of ["files", "gallery", "history", "present", "schedule", "replay", "desktop"]) {
       expect(html).toContain(`data-advanced-mount="${view}"`);

@@ -1418,7 +1418,7 @@ function installActionBridge() {
     const action = act.dataset.action;
     if (!action) return;
     // Navigation, theme, dialogs, filters and review export stay in the prototype.
-    const native = new Set(["theme", "command", "collapse-sidebar", "open-session", "close-session", "keymap", "multi", "presentation", "view-review", "tray-preview", "export-coverage", "coverage-gaps", "clear-file-filter", "export-review", "plan-implementation", "clear-desktop-app", "shortcut-validate"]);
+    const native = new Set(["theme", "toggle-appearance", "command", "collapse-sidebar", "open-session", "close-session", "keymap", "multi", "presentation", "view-review", "tray-preview", "export-coverage", "coverage-gaps", "clear-file-filter", "export-review", "plan-implementation", "clear-desktop-app", "shortcut-validate"]);
     if (native.has(action)) return;
     if (action === "select-device") {
       event.preventDefault(); event.stopImmediatePropagation();
