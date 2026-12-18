@@ -61,13 +61,14 @@ describe("Aurora navigation boundary", () => {
   });
 
   it("keeps the migrated advanced workflows mounted in Aurora", () => {
-    for (const view of ["files", "gallery", "history", "present", "schedule", "replay", "desktop"]) {
+    for (const view of ["files", "gallery", "history", "present", "keymap", "schedule", "replay", "desktop"]) {
       expect(html).toContain(`data-advanced-mount="${view}"`);
     }
     for (const factory of [
       "createFilesFeature",
       "createPresentationFeature",
       "createAutomationFeature",
+      "createKeymapFeature",
       "createDesktopFeature",
     ]) {
       expect(advanced).toContain(factory);
@@ -76,6 +77,7 @@ describe("Aurora navigation boundary", () => {
       "auroraFiles.ts",
       "auroraPresentation.ts",
       "auroraAutomation.ts",
+      "auroraKeymap.ts",
       "auroraDesktop.ts",
     ]) {
       const source = readFileSync(resolve(process.cwd(), "src", file), "utf8");

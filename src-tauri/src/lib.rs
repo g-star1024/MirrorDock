@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// 会话状态机轮询运行中进程的间隔。
@@ -27,6 +27,14 @@ const PROCESS_REAP_TIMEOUT: Duration = Duration::from_millis(1000);
 /// `scrcpy --list-apps` 的最长等待时间。低端机解析全部应用可能需要数秒；
 /// 超时按失败处理，回退到 `pm list packages`（X10-71）。
 const LIST_APPS_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// `scrcpy --list-encoders` 的最长等待时间。该操作只启动 server 并枚举编码器，
+/// 但设备掉线或 server 卡住时仍必须有界，不能让探测命令无限等待。
+const LIST_ENCODERS_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// 编码器列表每个输出流最多保留的前缀字节数。正常列表远小于此值；异常设备若持续
+/// 刷日志，也不能把无限内容读进内存。截断后若缺少完整视频段结束标记，解析会失败。
+const MAX_ENCODER_LIST_OUTPUT: usize = 256 * 1024;
 
 /// 单次 adb 子进程调用的最长等待时间（X10-84）。
 /// Windows 上 adb 对掉线/未授权设备可能长时间不返回，必须兜底超时，
@@ -299,7 +307,8 @@ trait AdbRuntime: Send + Sync {
     fn display_info(&self, serial: &str) -> Result<String, std::io::Error>;
     /// 查询 Android MediaStore（`content query`），枚举全机图片 / 视频（X10-161）。
     /// `collection` 只允许 "images" / "video" 两个固定值，URI 在实现里拼装，绝不透传任意内容URI。
-    fn content_query_media(&self, serial: &str, collection: &str) -> Result<String, std::io::Error>;
+    fn content_query_media(&self, serial: &str, collection: &str)
+        -> Result<String, std::io::Error>;
     /// 从虚拟屏上夺回桌面模式：关闭被推到虚拟屏的系统设置页，并把指定应用重新拉回虚拟屏。
     /// `package` 为空时只关闭设置页，让虚拟屏回到原来的内容。
     fn restore_desktop_app(
@@ -350,7 +359,12 @@ trait AdbRuntime: Send + Sync {
     /// 用于「投屏演示」把演示文稿逐张显示到手机屏幕（镜像随之显示）。路径必须已由
     /// 调用方净化（无空格/控制字符/设备端 shell 元字符），MIME 由扩展名白名单推导。
     /// 默认实现直接成功——测试桩（FakeAdb / mock）不需要覆盖它。
-    fn open_phone_file(&self, _serial: &str, _path: &str, _mime: &str) -> Result<(), std::io::Error> {
+    fn open_phone_file(
+        &self,
+        _serial: &str,
+        _path: &str,
+        _mime: &str,
+    ) -> Result<(), std::io::Error> {
         Ok(())
     }
     /// 关闭手机上的「无线调试」开关（`settings put global adb_wifi_enabled 0`）。
@@ -395,6 +409,14 @@ trait AdbRuntime: Send + Sync {
     fn app_apk_paths(&self, _serial: &str, _package: &str) -> Result<String, std::io::Error> {
         Err(std::io::Error::other("app_apk_paths not implemented"))
     }
+    /// 读取单个应用的 `dumpsys package <package>` 原始输出，用于解析 versionName。
+    fn app_version_dump(&self, _serial: &str, _package: &str) -> Result<String, std::io::Error> {
+        Err(std::io::Error::other("app_version_dump not implemented"))
+    }
+    /// 读取设备上单个 APK 文件的字节数。路径来自 `pm path`，必须经远端 shell 引号。
+    fn apk_file_size(&self, _serial: &str, _path: &str) -> Result<u64, std::io::Error> {
+        Err(std::io::Error::other("apk_file_size not implemented"))
+    }
     /// 电池与存储摘要原始输出（X10-136）：`dumpsys battery` + `df -h /sdcard`。
     /// 只读操作，调用方自行解析感兴趣的字段。
     fn battery_storage(&self, serial: &str) -> Result<String, std::io::Error>;
@@ -402,7 +424,9 @@ trait AdbRuntime: Send + Sync {
     /// 返回原始输出（一行数字或 `null`），由调用方解析。读操作。
     /// 默认实现返回错误：测试替身不关心，真实实现覆盖。
     fn get_screen_brightness(&self, _serial: &str) -> Result<String, std::io::Error> {
-        Err(std::io::Error::other("get_screen_brightness not implemented"))
+        Err(std::io::Error::other(
+            "get_screen_brightness not implemented",
+        ))
     }
     /// 读取当前媒体音量（`media volume --stream 3 --get` 原始输出，X10-168）。
     fn get_media_volume(&self, _serial: &str) -> Result<String, std::io::Error> {
@@ -411,7 +435,9 @@ trait AdbRuntime: Send + Sync {
     /// 设置屏幕亮度（先切手动模式 `screen_brightness_mode=0` 再写值，X10-168）。
     /// 写操作；只写 0..=255，由调用方校验。
     fn set_screen_brightness(&self, _serial: &str, _value: u8) -> Result<(), std::io::Error> {
-        Err(std::io::Error::other("set_screen_brightness not implemented"))
+        Err(std::io::Error::other(
+            "set_screen_brightness not implemented",
+        ))
     }
     /// 设置媒体音量（`media volume --stream 3 --set`，X10-168）。写操作；0..=15。
     fn set_media_volume(&self, _serial: &str, _value: u8) -> Result<(), std::io::Error> {
@@ -420,7 +446,9 @@ trait AdbRuntime: Send + Sync {
     /// 性能快照原始输出（X10-168）：`top -n 1 -b` + `/proc/meminfo` + `dumpsys battery`
     /// 合并（节间用 `--- xxx ---` 分隔），由调用方解析 CPU/内存/温度。只读。
     fn performance_snapshot(&self, _serial: &str) -> Result<String, std::io::Error> {
-        Err(std::io::Error::other("performance_snapshot not implemented"))
+        Err(std::io::Error::other(
+            "performance_snapshot not implemented",
+        ))
     }
     /// 存储分析原始输出（X10-169）：`df -h /storage/emulated/0` + `du -sh` 各顶层目录
     /// 合并（节间 `--- df ---` / `--- du ---`），由调用方解析总容量与目录占用。只读。
@@ -528,6 +556,10 @@ trait MirrorRuntime: Send + Sync {
         record_path: &Path,
         desktop_display_id: Option<u32>,
     ) -> Result<Box<dyn MirrorProcess>, std::io::Error>;
+
+    /// 读取当前设备真实的视频编码器列表。`Err` 与 `None` 都表示未知；只有
+    /// `Some(true)` 才能放行 H.265 / AV1，不能用设备 SDK 或机型推断替代。
+    fn probe_video_encoders(&self, serial: &str) -> Result<VideoEncoderSupport, AppError>;
 }
 
 struct AppRuntimes {
@@ -567,10 +599,71 @@ fn keyboard_uhid_by_default() -> bool {
     true
 }
 
+/// 视频编码器偏好。字符串值是前后端稳定契约；默认 H.264，H.265 / AV1 必须另外
+/// 通过当前设备的真实编码器列表门控，不能由 Android SDK 或机型推断。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum VideoCodec {
+    #[default]
+    H264,
+    H265,
+    Av1,
+}
+
+impl VideoCodec {
+    fn scrcpy_name(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::H265 => "h265",
+            Self::Av1 => "av1",
+        }
+    }
+
+    fn display_name(self) -> &'static str {
+        match self {
+            Self::H264 => "H.264",
+            Self::H265 => "H.265",
+            Self::Av1 => "AV1",
+        }
+    }
+
+    fn argument(self) -> String {
+        format!("--video-codec={}", self.scrcpy_name())
+    }
+}
+
+/// 编码器列表的三态结论。`None` 表示未知，绝不能在启动门控中被当成支持。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct VideoEncoderSupport {
+    h265: Option<bool>,
+    av1: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct VideoEncoderReport {
+    serial: String,
+    h265: Option<bool>,
+    av1: Option<bool>,
+    notice: Option<String>,
+}
+
+const VIDEO_ENCODER_NOTICE: &str = "仅依据 scrcpy 编码器列表；列出不等于首帧、特定分辨率/帧率、桌面虚拟屏、摄像头源或 MP4 录制已验证可用。";
+
+impl VideoEncoderSupport {
+    fn codec_supported(self, codec: VideoCodec) -> Option<bool> {
+        match codec {
+            VideoCodec::H264 => Some(true),
+            VideoCodec::H265 => self.h265,
+            VideoCodec::Av1 => self.av1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct SessionOptions {
     quality: Quality,
+    video_codec: VideoCodec,
     fullscreen: bool,
     always_on_top: bool,
     rotation: u16,
@@ -679,6 +772,7 @@ impl Default for SessionOptions {
     fn default() -> Self {
         Self {
             quality: Quality::default(),
+            video_codec: VideoCodec::default(),
             fullscreen: false,
             always_on_top: false,
             rotation: 0,
@@ -724,7 +818,7 @@ impl SessionOptions {
         let mut args = vec![
             format!("--max-size={size}"),
             format!("--video-bit-rate={bitrate}"),
-            "--video-codec=h264".into(),
+            self.video_codec.argument(),
         ];
         // rotation == 0 表示「自动（跟随手机）」：不传 --display-orientation，
         // scrcpy 会随设备旋转（如打开横屏游戏）自动转正画面并调整窗口大小。
@@ -839,7 +933,7 @@ impl SessionOptions {
         let mut args = vec![
             format!("--max-size={size}"),
             format!("--video-bit-rate={bitrate}"),
-            "--video-codec=h264".into(),
+            self.video_codec.argument(),
             // 录制通道默认无窗、不播放；控制见下方桌面模式分支。
             "--no-playback".into(),
             "--no-window".into(),
@@ -1177,7 +1271,12 @@ impl AdbRuntime for SystemAdbRuntime {
         // 路径经调用方校验且限公共存储；目录递归删除需前端显式确认（recursive=true）。
         // 非递归用 `rm -f`（对目录会失败，保护误删）；递归用 `rm -rf`。
         // 路径用 shell_quote 保护（2026-10-03 真机实证：adb shell 会把 argv 拼回命令串）。
-        let mut argv = vec!["-s".to_string(), serial.to_string(), "shell".to_string(), "rm".to_string()];
+        let mut argv = vec![
+            "-s".to_string(),
+            serial.to_string(),
+            "shell".to_string(),
+            "rm".to_string(),
+        ];
         if recursive {
             argv.push("-rf".to_string());
         } else {
@@ -1225,16 +1324,32 @@ impl AdbRuntime for SystemAdbRuntime {
         Self::capture(&["-s", serial, "shell", "dumpsys", "display"])
     }
 
-    fn content_query_media(&self, serial: &str, collection: &str) -> Result<String, std::io::Error> {
+    fn content_query_media(
+        &self,
+        serial: &str,
+        collection: &str,
+    ) -> Result<String, std::io::Error> {
         // 只接受两个固定集合名；URI 由代码拼装，设备/网络传来的任何字符串都无法注入。
         let uri = match collection {
             "images" => "content://media/external/images/media",
             "video" => "content://media/external/video/media",
-            _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid media collection")),
+            _ => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid media collection",
+                ))
+            }
         };
         Self::capture(&[
-            "-s", serial, "shell", "content", "query", "--uri", uri,
-            "--projection", "_id:_display_name:_data:date_added:_size",
+            "-s",
+            serial,
+            "shell",
+            "content",
+            "query",
+            "--uri",
+            uri,
+            "--projection",
+            "_id:_display_name:_data:date_added:_size",
         ])
     }
 
@@ -1246,11 +1361,27 @@ impl AdbRuntime for SystemAdbRuntime {
     ) -> Result<(), std::io::Error> {
         // 系统设置页被误推到虚拟屏时会白屏且虚拟屏没有导航栏可退出。
         // 用户显式点「恢复桌面模式」后：先关掉设置页，再把桌面应用重新拉回虚拟屏。
-        let _ = Self::run(&["-s", serial, "shell", "am", "force-stop", "com.android.settings"]);
-        let Some(package) = package else { return Ok(()) };
+        let _ = Self::run(&[
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "force-stop",
+            "com.android.settings",
+        ]);
+        let Some(package) = package else {
+            return Ok(());
+        };
         // 包名在调用方已按 Android 包名字符集校验；这里再按单个 argv 传递。
         let resolved = Self::capture(&[
-            "-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief", package,
+            "-s",
+            serial,
+            "shell",
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            package,
         ])?;
         let component = resolved.lines().next().unwrap_or("").trim();
         if component.is_empty() {
@@ -1258,7 +1389,15 @@ impl AdbRuntime for SystemAdbRuntime {
         }
         let display = display_id.to_string();
         Self::run(&[
-            "-s", serial, "shell", "am", "start", "--display", &display, "-n", component,
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "--display",
+            &display,
+            "-n",
+            component,
         ])
     }
 
@@ -1346,6 +1485,21 @@ impl AdbRuntime for SystemAdbRuntime {
         Self::capture(&["-s", serial, "shell", "pm", "path", package])
     }
 
+    fn app_version_dump(&self, serial: &str, package: &str) -> Result<String, std::io::Error> {
+        Self::capture(&["-s", serial, "shell", "dumpsys", "package", package])
+    }
+
+    fn apk_file_size(&self, serial: &str, path: &str) -> Result<u64, std::io::Error> {
+        let script = format!("stat -c %s {}", shell_quote(path));
+        let raw = Self::capture(&["-s", serial, "shell", &script])?;
+        raw.trim().parse::<u64>().map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unexpected stat output: {raw:?}"),
+            )
+        })
+    }
+
     fn launch_device_app(&self, serial: &str, package: &str) -> Result<(), std::io::Error> {
         // monkey 参数 1 = 每个包只发一个 LAUNCHER intent。包名作为单个 argv。
         Self::run(&["-s", serial, "shell", "monkey", "-p", package, "1"])
@@ -1383,7 +1537,9 @@ impl AdbRuntime for SystemAdbRuntime {
     }
 
     fn get_media_volume(&self, serial: &str) -> Result<String, std::io::Error> {
-        Self::capture(&["-s", serial, "shell", "media", "volume", "--stream", "3", "--get"])
+        Self::capture(&[
+            "-s", serial, "shell", "media", "volume", "--stream", "3", "--get",
+        ])
     }
 
     fn set_screen_brightness(&self, serial: &str, value: u8) -> Result<(), std::io::Error> {
@@ -1430,7 +1586,9 @@ impl AdbRuntime for SystemAdbRuntime {
             Self::capture(&["-s", serial, "shell", "cat", "/proc/meminfo"]).unwrap_or_default();
         let battery =
             Self::capture(&["-s", serial, "shell", "dumpsys", "battery"]).unwrap_or_default();
-        Ok(format!("--- top ---\n{top}\n--- meminfo ---\n{mem}\n--- battery ---\n{battery}"))
+        Ok(format!(
+            "--- top ---\n{top}\n--- meminfo ---\n{mem}\n--- battery ---\n{battery}"
+        ))
     }
 
     fn storage_analysis(&self, serial: &str) -> Result<String, std::io::Error> {
@@ -1438,15 +1596,8 @@ impl AdbRuntime for SystemAdbRuntime {
             .unwrap_or_default();
         // du 需要设备端 shell 展开顶层通配：adb shell 会把 argv 拼成命令串交给
         // 设备端 shell，`/storage/emulated/0/*` 在那里展开为各顶层目录。只读。
-        let du = Self::capture(&[
-            "-s",
-            serial,
-            "shell",
-            "du",
-            "-sh",
-            "/storage/emulated/0/*",
-        ])
-        .unwrap_or_default();
+        let du = Self::capture(&["-s", serial, "shell", "du", "-sh", "/storage/emulated/0/*"])
+            .unwrap_or_default();
         Ok(format!("--- df ---\n{df}\n--- du ---\n{du}"))
     }
 
@@ -1758,6 +1909,289 @@ impl Drop for SystemMirrorProcess {
 
 struct ScrcpyRuntime;
 
+fn encoder_list_arguments(serial: &str) -> [&str; 3] {
+    ["--serial", serial, "--list-encoders"]
+}
+
+fn encoder_probe_error(code: &'static str, message: &str) -> AppError {
+    AppError::new(
+        code,
+        message,
+        "请确认设备已连接并授权、scrcpy 可正常运行，或改选 H.264 后重试。",
+    )
+}
+
+/// 只接受 scrcpy v4.1 已核实的日志标题形式：首行带 `[server] INFO: `，后续行
+/// 因多行日志保留缩进。标题必须完整相等，不能在整段输出里搜索 codec 子串。
+fn normalize_encoder_log_line(raw: &str) -> &str {
+    let line = raw.trim();
+    line.strip_prefix("[server] INFO: ").unwrap_or(line).trim()
+}
+
+/// 解析一条完整的视频编码器条目。v4.1 的格式为：
+/// `--video-codec=<codec> --video-encoder=<name>`，名称后可能有填充空格，以及
+/// `(hw|sw|hybrid)`、`[vendor]`、`(alias for <canonical>)` 等元数据。
+/// 无法识别的附加内容一律拒绝，避免把错误日志或参数回显误判成编码器支持。
+fn parse_video_encoder_line(line: &str) -> Option<VideoCodec> {
+    let rest = line.strip_prefix("--video-codec=")?;
+    let (codec, rest) = rest.split_once(" --video-encoder=")?;
+    let codec = match codec {
+        "h264" => VideoCodec::H264,
+        "h265" => VideoCodec::H265,
+        "av1" => VideoCodec::Av1,
+        _ => return None,
+    };
+
+    let (name, metadata) = match rest.split_once(char::is_whitespace) {
+        Some((name, metadata)) => (name, metadata.trim_start()),
+        None => (rest, ""),
+    };
+    if name.is_empty() {
+        return None;
+    }
+    if metadata.is_empty() {
+        return Some(codec);
+    }
+
+    let metadata = metadata
+        .strip_prefix("(hw)")
+        .or_else(|| metadata.strip_prefix("(sw)"))
+        .or_else(|| metadata.strip_prefix("(hybrid)"))?;
+    let metadata = metadata.trim_start();
+    let metadata = metadata
+        .strip_prefix("[vendor]")
+        .unwrap_or(metadata)
+        .trim_start();
+    if metadata.is_empty() {
+        return Some(codec);
+    }
+
+    let alias = metadata.strip_prefix("(alias for ")?;
+    let canonical = alias.strip_suffix(')')?;
+    if canonical.trim().is_empty() {
+        return None;
+    }
+    Some(codec)
+}
+
+/// 视频段必须以明确的视频标题开始、以明确的音频标题结束；段内只允许空行和结构
+/// 完整的编码器条目。缺少结束标记（输出被截断、版本格式变化、乱码）时返回 Err，
+/// 调用方必须保持未知，而不是把“没有看到 H.265”解释成“明确不支持”。
+fn parse_video_encoder_list(output: &str) -> Result<VideoEncoderSupport, ()> {
+    const VIDEO_HEADING: &str = "List of video encoders:";
+    const AUDIO_HEADING: &str = "List of audio encoders:";
+
+    let lines: Vec<&str> = output.lines().collect();
+    let video_start = lines
+        .iter()
+        .position(|raw| normalize_encoder_log_line(raw) == VIDEO_HEADING)
+        .ok_or(())?;
+
+    let mut h265 = false;
+    let mut av1 = false;
+    let mut saw_audio_heading = false;
+    for raw in &lines[video_start + 1..] {
+        let line = normalize_encoder_log_line(raw);
+        if line.is_empty() {
+            continue;
+        }
+        if line == AUDIO_HEADING {
+            saw_audio_heading = true;
+            break;
+        }
+        match parse_video_encoder_line(line).ok_or(())? {
+            VideoCodec::H264 => {}
+            VideoCodec::H265 => h265 = true,
+            VideoCodec::Av1 => av1 = true,
+        }
+    }
+
+    if !saw_audio_heading {
+        return Err(());
+    }
+    Ok(VideoEncoderSupport {
+        h265: Some(h265),
+        av1: Some(av1),
+    })
+}
+
+fn parse_video_encoder_output(stdout: &str, stderr: &str) -> Result<VideoEncoderSupport, ()> {
+    let mut candidates = vec![stdout, stderr];
+    let combined = format!(
+        "{stdout}
+{stderr}"
+    );
+    let reversed = format!(
+        "{stderr}
+{stdout}"
+    );
+    candidates.push(&combined);
+    candidates.push(&reversed);
+
+    let mut parsed: Vec<VideoEncoderSupport> = Vec::new();
+    for candidate in candidates {
+        if let Ok(support) = parse_video_encoder_list(candidate) {
+            if !parsed.contains(&support) {
+                parsed.push(support);
+            }
+        }
+    }
+    let first = parsed.first().copied().ok_or(())?;
+    if parsed.iter().all(|support| *support == first) {
+        Ok(first)
+    } else {
+        // 同一进程的不同输出流若给出互相矛盾的完整列表，不能挑选更乐观的一项。
+        Err(())
+    }
+}
+
+fn read_encoder_output<R: std::io::Read>(reader: R) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_ENCODER_LIST_OUTPUT as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// 同步执行一次有界探测。整个进程等待放到工作线程，Tauri 命令线程用带超时的
+/// recv 等待，避免忙碌轮询，也避免异常子进程永久占住命令调用。
+fn run_scrcpy_encoder_list(serial: &str) -> Result<VideoEncoderSupport, AppError> {
+    let mut command = quiet_command(scrcpy_binary());
+    command
+        .env("ADB", adb_binary())
+        .args(encoder_list_arguments(serial))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::new(
+                "mirror_runtime_missing",
+                "未找到 scrcpy，无法读取视频编码器列表。",
+                "请重新安装 MirrorDock 运行时，或改选 H.264 后重试。",
+            )
+        } else {
+            encoder_probe_error("video_encoder_probe_failed", "无法启动 scrcpy 编码器探测。")
+        }
+    })?;
+
+    let stdout = child.stdout.take().ok_or_else(|| {
+        encoder_probe_error(
+            "video_encoder_probe_failed",
+            "无法读取 scrcpy 编码器列表输出。",
+        )
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        encoder_probe_error(
+            "video_encoder_probe_failed",
+            "无法读取 scrcpy 编码器列表错误输出。",
+        )
+    })?;
+    let stdout_reader = std::thread::spawn(move || read_encoder_output(stdout));
+    let stderr_reader = std::thread::spawn(move || read_encoder_output(stderr));
+
+    let deadline = Instant::now() + LIST_ENCODERS_TIMEOUT;
+    let mut exit_status = None;
+    let mut wait_error = None;
+    let mut timed_out = false;
+    while exit_status.is_none() && wait_error.is_none() {
+        match child.try_wait() {
+            Ok(Some(status)) => exit_status = Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => wait_error = Some(error),
+        }
+    }
+
+    if exit_status.is_none() {
+        // 超时或 wait 出错都不能让子进程脱离回收：先 kill，再 wait。
+        let _ = child.kill();
+        match child.wait() {
+            Ok(status) => exit_status = Some(status),
+            Err(error) => {
+                if wait_error.is_none() {
+                    wait_error = Some(error);
+                }
+            }
+        }
+    }
+
+    let stdout = stdout_reader
+        .join()
+        .ok()
+        .and_then(|result| result.ok())
+        .ok_or_else(|| {
+            encoder_probe_error(
+                "video_encoder_probe_failed",
+                "读取 scrcpy 编码器列表输出失败。",
+            )
+        })?;
+    let stderr = stderr_reader
+        .join()
+        .ok()
+        .and_then(|result| result.ok())
+        .ok_or_else(|| {
+            encoder_probe_error(
+                "video_encoder_probe_failed",
+                "读取 scrcpy 编码器列表错误输出失败。",
+            )
+        })?;
+
+    if timed_out {
+        return Err(encoder_probe_error(
+            "video_encoder_probe_timeout",
+            "读取视频编码器列表超时。",
+        ));
+    }
+    if wait_error.is_some() {
+        return Err(encoder_probe_error(
+            "video_encoder_probe_failed",
+            "等待 scrcpy 编码器探测进程退出失败。",
+        ));
+    }
+    if !exit_status.is_some_and(|status| status.success()) {
+        return Err(encoder_probe_error(
+            "video_encoder_probe_failed",
+            "scrcpy 未能列出视频编码器。",
+        ));
+    }
+
+    parse_video_encoder_output(&stdout, &stderr).map_err(|_| {
+        encoder_probe_error(
+            "video_encoder_list_unrecognized",
+            "无法完整识别 scrcpy 返回的视频编码器列表。",
+        )
+    })
+}
+
+fn probe_scrcpy_video_encoders(serial: &str) -> Result<VideoEncoderSupport, AppError> {
+    let serial = serial.to_owned();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(run_scrcpy_encoder_list(&serial));
+    });
+
+    let outer_timeout = LIST_ENCODERS_TIMEOUT + PROCESS_REAP_TIMEOUT + Duration::from_secs(2);
+    match receiver.recv_timeout(outer_timeout) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(encoder_probe_error(
+            "video_encoder_probe_timeout",
+            "读取视频编码器列表超时。",
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(encoder_probe_error(
+            "video_encoder_probe_failed",
+            "scrcpy 编码器探测线程异常退出。",
+        )),
+    }
+}
+
 impl MirrorRuntime for ScrcpyRuntime {
     fn is_available(&self) -> bool {
         is_scrcpy_available()
@@ -1815,6 +2249,10 @@ impl MirrorRuntime for ScrcpyRuntime {
             .arg(format!("--record={}", record_path.to_string_lossy()))
             .arg("--record-format=mp4");
         Self::spawn_scrcpy(command, true)
+    }
+
+    fn probe_video_encoders(&self, serial: &str) -> Result<VideoEncoderSupport, AppError> {
+        probe_scrcpy_video_encoders(serial)
     }
 }
 
@@ -5193,7 +5631,11 @@ fn validate_phone_path(path: &str) -> Result<String, AppError> {
         return Err(phone_path_invalid_error());
     }
     let normalized = trimmed.trim_end_matches('/').to_string();
-    let normalized = if normalized.is_empty() { "/".to_string() } else { normalized };
+    let normalized = if normalized.is_empty() {
+        "/".to_string()
+    } else {
+        normalized
+    };
     if !normalized.starts_with('/') {
         return Err(phone_path_invalid_error());
     }
@@ -5253,7 +5695,11 @@ fn parse_phone_listing(raw: &str) -> Vec<PhoneDirEntry> {
             continue;
         }
         // fields[0] 权限串：首字符 d = 目录，l = 符号链接（视为文件，避免误进）。
-        let kind = if fields[0].starts_with('d') { "dir" } else { "file" };
+        let kind = if fields[0].starts_with('d') {
+            "dir"
+        } else {
+            "file"
+        };
         // 字段布局：权限 链接 用户 组 大小 [时间...] 名称。
         // Android toybox `ls -la` 时间通常是 2 字段（YYYY-MM-DD HH:MM，含年份）；
         // 个别系统用 3 字段（Mon DD HH:MM）。按第 6 个字段（索引5）是否含 '-' 判断。
@@ -5274,7 +5720,12 @@ fn parse_phone_listing(raw: &str) -> Vec<PhoneDirEntry> {
         let size: i64 = fields.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
         let time_slice = &fields[5..5 + time_len];
         let modified = parse_toybox_mtime(time_slice);
-        entries.push(PhoneDirEntry { name, kind: kind.to_string(), size, modified });
+        entries.push(PhoneDirEntry {
+            name,
+            kind: kind.to_string(),
+            size,
+            modified,
+        });
     }
     entries
 }
@@ -5292,9 +5743,18 @@ fn parse_toybox_mtime(fields: &[&str]) -> i64 {
     if parts.len() != 3 || parts[0].len() != 4 {
         return 0;
     }
-    let year: i64 = match parts[0].parse() { Ok(value) => value, Err(_) => return 0 };
-    let month: u32 = match parts[1].parse() { Ok(value) => value, Err(_) => return 0 };
-    let day: u32 = match parts[2].parse() { Ok(value) => value, Err(_) => return 0 };
+    let year: i64 = match parts[0].parse() {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    let month: u32 = match parts[1].parse() {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    let day: u32 = match parts[2].parse() {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return 0;
     }
@@ -5302,8 +5762,14 @@ fn parse_toybox_mtime(fields: &[&str]) -> i64 {
     if hour_min.len() < 2 {
         return 0;
     }
-    let hour: i64 = match hour_min[0].parse() { Ok(value) => value, Err(_) => return 0 };
-    let minute: i64 = match hour_min[1].parse() { Ok(value) => value, Err(_) => return 0 };
+    let hour: i64 = match hour_min[0].parse() {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
+    let minute: i64 = match hour_min[1].parse() {
+        Ok(value) => value,
+        Err(_) => return 0,
+    };
     if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
         return 0;
     }
@@ -5597,14 +6063,13 @@ fn list_phone_dir(
     if let Some(error) = device_readiness_error(device_lookup(&runtimes, &serial)) {
         return Err(error);
     }
-    let raw = runtimes
-        .adb
-        .list_phone_dir(&serial, &path)
-        .map_err(|_| AppError::new(
+    let raw = runtimes.adb.list_phone_dir(&serial, &path).map_err(|_| {
+        AppError::new(
             "phone_dir_list_failed",
             "无法读取这个目录。",
             "请确认连接仍然有效、目录可访问（公共存储可读写；Android/data 等受限）。",
-        ))?;
+        )
+    })?;
     Ok(parse_phone_listing(&raw))
 }
 
@@ -5617,7 +6082,12 @@ fn push_to_phone_dir(
     local_path: String,
     remote_dir: String,
 ) -> Result<TransferReceipt, AppError> {
-    let result = push_to_phone_dir_with(&runtimes, serial.clone(), local_path.clone(), remote_dir.clone());
+    let result = push_to_phone_dir_with(
+        &runtimes,
+        serial.clone(),
+        local_path.clone(),
+        remote_dir.clone(),
+    );
     log.record_outcome("phone_push", result.as_ref().err(), &[&serial]);
     result
 }
@@ -5647,12 +6117,28 @@ fn push_to_phone_dir_with(
     runtimes
         .adb
         .make_directory(&serial, &remote_dir)
-        .map_err(|_| AppError::new("phone_push_failed", "无法在手机上准备目标目录。", "请确认手机存储可用、连接仍然有效。"))?;
+        .map_err(|_| {
+            AppError::new(
+                "phone_push_failed",
+                "无法在手机上准备目标目录。",
+                "请确认手机存储可用、连接仍然有效。",
+            )
+        })?;
     runtimes
         .adb
         .push_file(&serial, &local, &remote_dir)
-        .map_err(|_| AppError::new("phone_push_failed", "文件没有传到手机上。", "请确认连接仍然有效、手机存储空间充足。"))?;
-    Ok(TransferReceipt { path: format!("{remote_dir}/{file_name}"), file_name, bytes })
+        .map_err(|_| {
+            AppError::new(
+                "phone_push_failed",
+                "文件没有传到手机上。",
+                "请确认连接仍然有效、手机存储空间充足。",
+            )
+        })?;
+    Ok(TransferReceipt {
+        path: format!("{remote_dir}/{file_name}"),
+        file_name,
+        bytes,
+    })
 }
 
 /// X10-187 投屏演示：净化「演示文稿」在手机端的文件名。
@@ -5766,19 +6252,41 @@ fn present_slide_on_phone_with(
     runtimes
         .adb
         .make_directory(&serial, &remote_dir)
-        .map_err(|_| AppError::new("slide_present_failed", "无法在手机上准备演示目录。", "请确认手机存储可用、连接仍然有效。"))?;
+        .map_err(|_| {
+            AppError::new(
+                "slide_present_failed",
+                "无法在手机上准备演示目录。",
+                "请确认手机存储可用、连接仍然有效。",
+            )
+        })?;
     runtimes
         .adb
         .push_file(&serial, &local, &remote_dir)
-        .map_err(|_| AppError::new("slide_present_failed", "演示文件没有传到手机上。", "请确认连接仍然有效、手机存储空间充足。"))?;
+        .map_err(|_| {
+            AppError::new(
+                "slide_present_failed",
+                "演示文件没有传到手机上。",
+                "请确认连接仍然有效、手机存储空间充足。",
+            )
+        })?;
     // 推送到手机后系统可能尚未索引（MediaStore 未刷新），file:// URI 直接打开
     // 不依赖索引，是投屏演示的可靠路径。
     let remote_path = format!("{remote_dir}/{file_name}");
     runtimes
         .adb
         .open_phone_file(&serial, &remote_path, mime)
-        .map_err(|_| AppError::new("slide_present_failed", "无法在手机上打开演示文件。", "请确认手机有能打开该类文件的查看器（图库 / PDF 阅读器）。"))?;
-    Ok(TransferReceipt { file_name, path: remote_path, bytes })
+        .map_err(|_| {
+            AppError::new(
+                "slide_present_failed",
+                "无法在手机上打开演示文件。",
+                "请确认手机有能打开该类文件的查看器（图库 / PDF 阅读器）。",
+            )
+        })?;
+    Ok(TransferReceipt {
+        file_name,
+        path: remote_path,
+        bytes,
+    })
 }
 
 /// 把手机公共存储里的文件下载到本机「下载 / MirrorDock / 文件管理」。
@@ -5811,11 +6319,20 @@ fn pull_from_phone_dir(
     let result = runtimes
         .adb
         .pull_file(&serial, &remote_path, &local)
-        .map_err(|_| AppError::new("phone_pull_failed", "文件没有从手机下载回来。", "请确认手机上这个文件还在，然后重试。"))
+        .map_err(|_| {
+            AppError::new(
+                "phone_pull_failed",
+                "文件没有从手机下载回来。",
+                "请确认手机上这个文件还在，然后重试。",
+            )
+        })
         .map(|_| {
             let bytes = fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
             TransferReceipt {
-                file_name: local.file_name().map(|v| v.to_string_lossy().into_owned()).unwrap_or(file_name),
+                file_name: local
+                    .file_name()
+                    .map(|v| v.to_string_lossy().into_owned())
+                    .unwrap_or(file_name),
                 path: local.to_string_lossy().into_owned(),
                 bytes,
             }
@@ -5845,7 +6362,13 @@ fn delete_phone_entry(
     let result = runtimes
         .adb
         .remove_phone_entry(&serial, &path, recursive)
-        .map_err(|_| AppError::new("phone_delete_failed", "没有从手机上删除。", "请确认连接仍然有效，然后重试。"));
+        .map_err(|_| {
+            AppError::new(
+                "phone_delete_failed",
+                "没有从手机上删除。",
+                "请确认连接仍然有效，然后重试。",
+            )
+        });
     log.record_outcome("phone_delete", result.as_ref().err(), &[&serial, &path]);
     result
 }
@@ -5865,10 +6388,13 @@ fn mkdir_phone_dir(
         return Err(error);
     }
     let target = format!("{}/{}", parent.trim_end_matches('/'), name);
-    runtimes
-        .adb
-        .make_phone_dir(&serial, &target)
-        .map_err(|_| AppError::new("phone_mkdir_failed", "没有创建文件夹。", "请确认连接仍然有效、名称可用。"))?;
+    runtimes.adb.make_phone_dir(&serial, &target).map_err(|_| {
+        AppError::new(
+            "phone_mkdir_failed",
+            "没有创建文件夹。",
+            "请确认连接仍然有效、名称可用。",
+        )
+    })?;
     Ok(target)
 }
 
@@ -5894,10 +6420,15 @@ fn rename_phone_entry(
     runtimes
         .adb
         .rename_phone_entry(&serial, &old_path, &new_name)
-        .map_err(|_| AppError::new("phone_rename_failed", "没有重命名。", "请确认连接仍然有效、目标名称未被占用。"))?;
+        .map_err(|_| {
+            AppError::new(
+                "phone_rename_failed",
+                "没有重命名。",
+                "请确认连接仍然有效、目标名称未被占用。",
+            )
+        })?;
     Ok(new_path)
 }
-
 
 // ---------------------------------------------------------------------------
 // 相册：浏览固定白名单目录并把照片 / 视频取回到本机（X10-129）
@@ -6148,7 +6679,10 @@ fn find_scrcpy_display_id(raw: &str) -> Option<u32> {
     for line in raw.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("Display ") {
-            if let Some(id) = rest.strip_suffix(':').and_then(|value| value.trim().parse().ok()) {
+            if let Some(id) = rest
+                .strip_suffix(':')
+                .and_then(|value| value.trim().parse().ok())
+            {
                 current = Some(id);
             }
         } else if trimmed == "mPrimaryDisplayDevice=scrcpy" {
@@ -6186,7 +6720,12 @@ fn list_gallery_media_with(
                 .collect();
             handles
                 .into_iter()
-                .map(|handle| handle.join().unwrap_or((Err(std::io::Error::other("media query thread panicked")), "")))
+                .map(|handle| {
+                    handle.join().unwrap_or((
+                        Err(std::io::Error::other("media query thread panicked")),
+                        "",
+                    ))
+                })
                 .collect()
         });
     for (raw, kind) in results {
@@ -6204,7 +6743,11 @@ fn list_gallery_media_with(
             }
         }
     }
-    items.sort_by(|a, b| b.date_added.cmp(&a.date_added).then_with(|| a.name.cmp(&b.name)));
+    items.sort_by(|a, b| {
+        b.date_added
+            .cmp(&a.date_added)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     items.truncate(2000);
     Ok(items)
 }
@@ -6259,7 +6802,9 @@ fn gallery_preview_cache_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
 
 /// 只按数量做上限淘汰（200 个），避免预览缓存无限增长；不删除用户主动取回的文件。
 fn prune_gallery_preview_cache(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
@@ -6365,13 +6910,15 @@ fn restore_desktop_display_with(
             "如果镜像已关闭，无需恢复；重新开启桌面模式即可。",
         )
     })?;
-    let package = package.map(|value| value.trim().to_owned()).filter(|value| {
-        !value.is_empty()
-            && value.len() <= 120
-            && value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
-    });
+    let package = package
+        .map(|value| value.trim().to_owned())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 120
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+        });
     runtimes
         .adb
         .restore_desktop_app(&serial, id, package.as_deref())
@@ -6901,12 +7448,13 @@ fn current_recording(
 
 /// X10-170：把录屏 .mp4 转成 GIF（同目录同名 .gif）。本机 ffmpeg 转换，不涉及手机。
 #[tauri::command]
-fn convert_recording_to_gif(
-    input: String,
-) -> Result<GifExportReceipt, AppError> {
+fn convert_recording_to_gif(input: String) -> Result<GifExportReceipt, AppError> {
     let result = convert_recording_to_gif_with(&input);
     if let Err(error) = &result {
-        eprintln!("[mirrordock] convert_recording_to_gif failed for {input}: {}", error.code);
+        eprintln!(
+            "[mirrordock] convert_recording_to_gif failed for {input}: {}",
+            error.code
+        );
     }
     result
 }
@@ -7112,10 +7660,7 @@ fn current_recording_for_serial_with(
                     state.record_path.is_some() && state.record_process.is_some()
                 })
             })
-            .or_else(|| {
-                map.iter()
-                    .find(|(_, state)| state.record_path.is_some())
-            })
+            .or_else(|| map.iter().find(|(_, state)| state.record_path.is_some()))
     };
     let Some((serial, state)) = selected else {
         return Ok(None);
@@ -8155,6 +8700,64 @@ fn start_mirroring(
     Ok(())
 }
 
+fn probe_video_encoders_with(
+    runtimes: &AppRuntimes,
+    serial: String,
+) -> Result<VideoEncoderReport, AppError> {
+    let serial = validate_serial(&serial)?;
+    let support = runtimes.mirror.probe_video_encoders(&serial)?;
+    Ok(VideoEncoderReport {
+        serial,
+        h265: support.h265,
+        av1: support.av1,
+        notice: Some(VIDEO_ENCODER_NOTICE.to_owned()),
+    })
+}
+
+#[tauri::command]
+fn probe_video_encoders(
+    runtimes: State<AppRuntimes>,
+    serial: String,
+) -> Result<VideoEncoderReport, AppError> {
+    probe_video_encoders_with(&runtimes, serial)
+}
+
+/// 非 H.264 的唯一启动门控：探测失败、无法解析和 `None` 都归为“未知”，明确未
+/// 列出才归为“不支持”。两者都拒绝启动，只有完整列表中的 `Some(true)` 放行。
+fn ensure_video_codec_supported(
+    runtimes: &AppRuntimes,
+    serial: &str,
+    options: &SessionOptions,
+) -> Result<(), AppError> {
+    let codec = options.video_codec;
+    if codec == VideoCodec::H264 {
+        return Ok(());
+    }
+
+    let support = runtimes
+        .mirror
+        .probe_video_encoders(serial)
+        .ok()
+        .and_then(|support| support.codec_supported(codec));
+    let recovery = "请改选 H.264 后重试；H.265 / AV1 只有在当前设备明确列出且启动验证通过后才能使用。".to_string();
+    match support {
+        Some(true) => Ok(()),
+        Some(false) => Err(AppError::new(
+            "video_codec_unsupported",
+            &format!(
+                "当前设备的 scrcpy 编码器列表未列出 {}。",
+                codec.display_name()
+            ),
+            &recovery,
+        )),
+        None => Err(AppError::new(
+            "video_codec_unknown",
+            &format!("暂时无法确认当前设备是否支持 {}。", codec.display_name()),
+            &recovery,
+        )),
+    }
+}
+
 fn start_mirroring_with(
     runtimes: &AppRuntimes,
     sessions: &SessionStore,
@@ -8165,6 +8768,7 @@ fn start_mirroring_with(
     options.arguments()?;
 
     let serial = validate_serial(&serial)?;
+    ensure_video_codec_supported(runtimes, &serial, &options)?;
 
     reserve_session(sessions, MirrorSession::connecting(serial.clone()))?;
 
@@ -8414,6 +9018,10 @@ fn apply_session_options_with(
             session: device_session_snapshot(sessions, &serial)?,
         });
     }
+
+    // 必须在 begin_session_restart / stop 旧进程之前完成，否则一次被拒绝的编码
+    // 选择会无缘无故打断正在运行的窗口。H.264 在此直接返回，不触发外部探测。
+    ensure_video_codec_supported(runtimes, &serial, &options)?;
 
     let Some(mut previous) = begin_session_restart(sessions, serial.clone())? else {
         return Err(session_not_running_error());
@@ -9655,6 +10263,19 @@ fn uninstall_device_app(
     result
 }
 
+/// 按需读取单个应用的版本名与 base/split APK 总大小。只读。
+#[tauri::command]
+fn get_device_app_details(
+    runtimes: State<AppRuntimes>,
+    log: State<DiagnosticsLog>,
+    serial: String,
+    package: String,
+) -> Result<DeviceAppDetails, AppError> {
+    let result = device_app_details_with(&runtimes, serial.clone(), package.clone());
+    log.record_outcome("app_details", result.as_ref().err(), &[&serial, &package]);
+    result
+}
+
 /// 把应用的所有 APK 导出到本机「下载 / MirrorDock / APK / <包名>」（X10-167）。
 /// 读操作：只从手机拉取文件，不改变手机状态。支持 split APK（一次导出多个文件）。
 #[tauri::command]
@@ -9704,7 +10325,11 @@ fn set_device_brightness(
     value: u8,
 ) -> Result<(), AppError> {
     let result = set_device_brightness_with(&runtimes, serial.clone(), value);
-    log.record_outcome("brightness_set", result.as_ref().err(), &[&serial, &value.to_string()]);
+    log.record_outcome(
+        "brightness_set",
+        result.as_ref().err(),
+        &[&serial, &value.to_string()],
+    );
     result
 }
 
@@ -9717,7 +10342,11 @@ fn set_device_volume(
     value: u8,
 ) -> Result<(), AppError> {
     let result = set_device_volume_with(&runtimes, serial.clone(), value);
-    log.record_outcome("volume_set", result.as_ref().err(), &[&serial, &value.to_string()]);
+    log.record_outcome(
+        "volume_set",
+        result.as_ref().err(),
+        &[&serial, &value.to_string()],
+    );
     result
 }
 
@@ -9919,6 +10548,85 @@ fn parse_pm_path(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// 从 `dumpsys package <pkg>` 提取 versionName。系统镜像可能输出 `null`；
+/// 缺失或 null 都保持 None，不使用空字符串冒充版本。
+fn parse_package_version(raw: &str) -> Option<String> {
+    raw.lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("versionName="))
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "null")
+        .map(|value| value.chars().take(96).collect())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct DeviceAppDetails {
+    package: String,
+    version: Option<String>,
+    /// base + 全部 split APK 的字节数；任一文件未读到时为 None，避免把部分合计当总量。
+    apk_bytes: Option<u64>,
+    notice: Option<String>,
+}
+
+/// 按需读取一个应用的版本与 APK 大小。不遍历整个应用清单，避免逐包 N+1 查询。
+fn device_app_details_with(
+    runtimes: &AppRuntimes,
+    serial: String,
+    package: String,
+) -> Result<DeviceAppDetails, AppError> {
+    let serial = validate_serial(&serial)?;
+    let package = validate_package_name(&package)?;
+    if let Some(error) = device_readiness_error(device_lookup(runtimes, &serial)) {
+        return Err(error);
+    }
+
+    let version = runtimes
+        .adb
+        .app_version_dump(&serial, &package)
+        .ok()
+        .and_then(|raw| parse_package_version(&raw));
+    let raw = runtimes.adb.app_apk_paths(&serial, &package).map_err(|_| {
+        AppError::new(
+            "app_details_pm_failed",
+            "无法查询应用安装路径。",
+            "请确认设备仍已授权并连接，然后重试。",
+        )
+    })?;
+    let paths = parse_pm_path(&raw);
+    if paths.is_empty() {
+        return Err(AppError::new(
+            "app_details_no_apk",
+            "没有找到这个应用的 APK 文件。",
+            "部分系统应用或精简安装应用可能无法读取；可稍后重试或改用 APK 导出。",
+        ));
+    }
+
+    let mut total = 0u64;
+    let mut all_sizes_read = true;
+    for path in &paths {
+        match runtimes.adb.apk_file_size(&serial, path) {
+            Ok(size) => total = total.saturating_add(size),
+            Err(_) => all_sizes_read = false,
+        }
+    }
+    let apk_bytes = all_sizes_read.then_some(total);
+    let mut notices = Vec::new();
+    if version.is_none() {
+        notices.push("未能读取版本名");
+    }
+    if apk_bytes.is_none() {
+        notices.push("部分 APK 大小读取失败，未显示不完整合计");
+    }
+    let notice = (!notices.is_empty()).then(|| notices.join("；") + "。");
+
+    Ok(DeviceAppDetails {
+        package,
+        version,
+        apk_bytes,
+        notice,
+    })
+}
+
 /// 导出单个 APK 文件的结果（X10-167）。
 #[derive(serde::Serialize, Debug)]
 struct ApkExportFile {
@@ -9951,16 +10659,13 @@ fn export_apk_with(
     if let Some(error) = device_readiness_error(device_lookup(runtimes, &serial)) {
         return Err(error);
     }
-    let raw = runtimes
-        .adb
-        .app_apk_paths(&serial, &package)
-        .map_err(|_| {
-            AppError::new(
-                "apk_export_pm_failed",
-                "无法查询应用安装路径。",
-                "请确认连接仍然有效，然后重试。",
-            )
-        })?;
+    let raw = runtimes.adb.app_apk_paths(&serial, &package).map_err(|_| {
+        AppError::new(
+            "apk_export_pm_failed",
+            "无法查询应用安装路径。",
+            "请确认连接仍然有效，然后重试。",
+        )
+    })?;
     let apk_paths = parse_pm_path(&raw);
     if apk_paths.is_empty() {
         return Err(AppError::new(
@@ -9989,7 +10694,9 @@ fn export_apk_with(
                     "请确认手机存储空间与连接正常，然后重试。",
                 )
             })?;
-        let bytes = fs::metadata(&local).map(|metadata| metadata.len()).unwrap_or(0);
+        let bytes = fs::metadata(&local)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
         total_bytes += bytes;
         files.push(ApkExportFile {
             name: local
@@ -10346,7 +11053,11 @@ fn parse_du_sh(raw: &str) -> Vec<StorageTopDir> {
             continue;
         }
         let bytes = parse_human_size(&size);
-        dirs.push(StorageTopDir { name, bytes, human: size });
+        dirs.push(StorageTopDir {
+            name,
+            bytes,
+            human: size,
+        });
     }
     dirs.sort_by_key(|b| std::cmp::Reverse(b.bytes));
     dirs
@@ -10722,8 +11433,13 @@ async fn fetch_gallery_media(
     // X10-223：adb 拉取媒体文件可能耗时数秒，async 化后等待期间不冻结界面。
     let mut directory = transfer_download_dir(&app)?;
     directory.push("相册");
-    let result = fetch_gallery_media_with(&runtimes, &directory, serial.clone(), path, name.clone());
-    log.record_outcome("gallery_media_fetch", result.as_ref().err(), &[&serial, &name]);
+    let result =
+        fetch_gallery_media_with(&runtimes, &directory, serial.clone(), path, name.clone());
+    log.record_outcome(
+        "gallery_media_fetch",
+        result.as_ref().err(),
+        &[&serial, &name],
+    );
     result
 }
 
@@ -10752,7 +11468,11 @@ async fn fetch_gallery_preview(
         mediaId,
         kind,
     );
-    log.record_outcome("gallery_preview_fetch", result.as_ref().err(), &[&serial, &path, &name]);
+    log.record_outcome(
+        "gallery_preview_fetch",
+        result.as_ref().err(),
+        &[&serial, &path, &name],
+    );
     result
 }
 
@@ -11482,7 +12202,10 @@ fn companion_clipboard_send(
     let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("pbpaste", &[])
     } else if cfg!(target_os = "windows") {
-        ("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"])
+        (
+            "powershell",
+            &["-NoProfile", "-Command", "Get-Clipboard -Raw"],
+        )
     } else {
         ("xclip", &["-selection", "clipboard", "-o"])
     };
@@ -11498,7 +12221,11 @@ fn companion_clipboard_send(
         return Ok(None);
     }
     // 行协议 8 KiB 上限：UTF-8 字节数留足余量，超长明确拒绝，不截断成"半段剪贴板"。
-    if text.len() > 6000 || text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+    if text.len() > 6000
+        || text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
         return Err(AppError::new(
             "endpoint_invalid",
             "剪贴板内容过长或含不支持的字符。",
@@ -11747,6 +12474,23 @@ fn get_mirror_window_geometry(
     }))
 }
 
+/// 将当前设备对应的 scrcpy 原生窗口置前。只发 OS 窗口请求，不模拟手机触控。
+#[tauri::command]
+fn focus_mirror_window(store: State<SessionStore>, serial: String) -> Result<(), AppError> {
+    let serial = validate_serial(&serial)?;
+    let pairs = running_session_pids(&store);
+    let Some((_, pid)) = pairs.iter().find(|(candidate, _)| candidate == &serial) else {
+        return Err(AppError::new(
+            "mirror_window_not_running",
+            "这个设备没有运行中的镜像进程。",
+            "请先启动镜像，并等待 scrcpy 窗口出现。",
+        ));
+    };
+    window_locate::focus_window(*pid).map_err(|reason| {
+        AppError::new("mirror_window_focus_failed", "无法聚焦镜像窗口。", &reason)
+    })
+}
+
 /// 多屏排版结果（X10-188 顺延到阶段 2）。
 #[derive(Debug, Clone, Serialize)]
 struct ArrangeResult {
@@ -11775,11 +12519,7 @@ fn arrange_mirror_windows(store: State<SessionStore>) -> Result<ArrangeResult, A
             note: Some("当前没有正在运行的镜像窗口。".to_owned()),
         });
     }
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "linux"
-    ))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         let Some(work) = window_locate::primary_display_bounds() else {
             let hint = if cfg!(target_os = "linux") {
@@ -11816,11 +12556,7 @@ fn arrange_mirror_windows(store: State<SessionStore>) -> Result<ArrangeResult, A
             note: first_error,
         })
     }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "windows",
-        target_os = "linux"
-    )))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         Ok(ArrangeResult {
             moved: 0,
@@ -11927,9 +12663,9 @@ fn update_mirror_overlay_bounds(
     label: String,
     bounds: window_locate::Rect,
 ) -> Result<(), AppError> {
-    let window = app
-        .get_webview_window(&label)
-        .ok_or_else(|| AppError::new("overlay_not_found", "叠加层已关闭。", "请重新打开演示页。"))?;
+    let window = app.get_webview_window(&label).ok_or_else(|| {
+        AppError::new("overlay_not_found", "叠加层已关闭。", "请重新打开演示页。")
+    })?;
     let _ = window.set_position(tauri::LogicalPosition::new(
         bounds.x.round(),
         bounds.y.round(),
@@ -11957,12 +12693,16 @@ fn set_mirror_overlay_click_through(
     label: String,
     ignore: bool,
 ) -> Result<(), AppError> {
-    let window = app
-        .get_webview_window(&label)
-        .ok_or_else(|| AppError::new("overlay_not_found", "叠加层已关闭。", "请重新打开演示页。"))?;
-    window
-        .set_ignore_cursor_events(ignore)
-        .map_err(|_| AppError::new("overlay_clickthrough_failed", "无法切换叠加层穿透。", "请重试。"))
+    let window = app.get_webview_window(&label).ok_or_else(|| {
+        AppError::new("overlay_not_found", "叠加层已关闭。", "请重新打开演示页。")
+    })?;
+    window.set_ignore_cursor_events(ignore).map_err(|_| {
+        AppError::new(
+            "overlay_clickthrough_failed",
+            "无法切换叠加层穿透。",
+            "请重试。",
+        )
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -12113,6 +12853,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             check_adb_devices,
             probe_device_capabilities,
+            probe_video_encoders,
             start_mirroring,
             stop_mirroring,
             mirror_session,
@@ -12138,6 +12879,7 @@ pub fn run() {
             send_file_to_device,
             list_device_files,
             list_device_apps,
+            get_device_app_details,
             launch_device_app,
             uninstall_device_app,
             export_apk,
@@ -12204,6 +12946,7 @@ pub fn run() {
             get_log_dir,
             list_mirror_windows,
             get_mirror_window_geometry,
+            focus_mirror_window,
             arrange_mirror_windows,
             open_mirror_overlay,
             update_mirror_overlay_bounds,
@@ -12353,6 +13096,10 @@ mod tests {
         apps_output: Option<String>,
         /// `app_apk_paths`（pm path）的 canned 输出（X10-167 解析测试用）。
         apk_paths_output: Option<String>,
+        /// `dumpsys package` 的 canned 输出；None 表示读取失败。
+        app_version_output: Option<String>,
+        /// 按 `pm path` 顺序返回的 APK 大小；耗尽后模拟 stat 失败。
+        apk_size_outputs: Arc<Mutex<VecDeque<u64>>>,
         /// `battery_storage` 的 canned 输出（X10-136 解析测试用）。
         battery_storage_output: Option<String>,
         /// `get_screen_brightness` 的 canned 输出（X10-168 解析测试用）。
@@ -12649,11 +13396,18 @@ mod tests {
         }
 
         fn display_info(&self, serial: &str) -> Result<String, std::io::Error> {
-            self.calls.lock().unwrap().push(format!("display_info {serial}"));
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("display_info {serial}"));
             Ok(self.full_display_dump.clone().unwrap_or_default())
         }
 
-        fn content_query_media(&self, serial: &str, collection: &str) -> Result<String, std::io::Error> {
+        fn content_query_media(
+            &self,
+            serial: &str,
+            collection: &str,
+        ) -> Result<String, std::io::Error> {
             self.calls
                 .lock()
                 .unwrap()
@@ -12697,7 +13451,12 @@ mod tests {
             }
         }
 
-        fn open_phone_file(&self, serial: &str, path: &str, mime: &str) -> Result<(), std::io::Error> {
+        fn open_phone_file(
+            &self,
+            serial: &str,
+            path: &str,
+            mime: &str,
+        ) -> Result<(), std::io::Error> {
             self.calls
                 .lock()
                 .unwrap()
@@ -12879,6 +13638,28 @@ mod tests {
             Ok(self.apk_paths_output.clone().unwrap_or_default())
         }
 
+        fn app_version_dump(&self, serial: &str, package: &str) -> Result<String, std::io::Error> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("app_version {package} {serial}"));
+            self.app_version_output
+                .clone()
+                .ok_or_else(|| std::io::Error::other("dumpsys unavailable"))
+        }
+
+        fn apk_file_size(&self, serial: &str, path: &str) -> Result<u64, std::io::Error> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("apk_size {path} {serial}"));
+            self.apk_size_outputs
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or_else(|| std::io::Error::other("stat unavailable"))
+        }
+
         fn battery_storage(&self, serial: &str) -> Result<String, std::io::Error> {
             self.calls
                 .lock()
@@ -13019,6 +13800,10 @@ mod tests {
         /// X10-92：录制通道（`start_recorder`）收到的参数与录制路径。
         recorder_starts: Arc<Mutex<Vec<SessionOptions>>>,
         recorder_records: Arc<Mutex<Vec<String>>>,
+        /// 测试可在 mirror 移入 trait object 后继续修改探测结论；默认 `None`，
+        /// 防止测试替身意外把“未知”当成支持。
+        encoder_probe: Arc<Mutex<Result<VideoEncoderSupport, AppError>>>,
+        encoder_probe_calls: Arc<Mutex<Vec<String>>>,
     }
 
     impl FakeMirror {
@@ -13033,6 +13818,8 @@ mod tests {
                 fail_start: false,
                 recorder_starts: Arc::new(Mutex::new(Vec::new())),
                 recorder_records: Arc::new(Mutex::new(Vec::new())),
+                encoder_probe: Arc::new(Mutex::new(Ok(VideoEncoderSupport::default()))),
+                encoder_probe_calls: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
@@ -13047,6 +13834,8 @@ mod tests {
                 fail_start: false,
                 recorder_starts: Arc::new(Mutex::new(Vec::new())),
                 recorder_records: Arc::new(Mutex::new(Vec::new())),
+                encoder_probe: Arc::new(Mutex::new(Ok(VideoEncoderSupport::default()))),
+                encoder_probe_calls: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
@@ -13060,6 +13849,8 @@ mod tests {
                 fail_start: false,
                 recorder_starts: Arc::new(Mutex::new(Vec::new())),
                 recorder_records: Arc::new(Mutex::new(Vec::new())),
+                encoder_probe: Arc::new(Mutex::new(Ok(VideoEncoderSupport::default()))),
+                encoder_probe_calls: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
@@ -13069,6 +13860,10 @@ mod tests {
                 fail_start: true,
                 ..Self::running()
             }
+        }
+
+        fn set_encoder_probe(&self, result: Result<VideoEncoderSupport, AppError>) {
+            *self.encoder_probe.lock().unwrap() = result;
         }
     }
 
@@ -13117,6 +13912,14 @@ mod tests {
                 exit: self.exit,
                 killed: Arc::clone(&self.killed),
             }))
+        }
+
+        fn probe_video_encoders(&self, serial: &str) -> Result<VideoEncoderSupport, AppError> {
+            self.encoder_probe_calls
+                .lock()
+                .unwrap()
+                .push(serial.to_owned());
+            self.encoder_probe.lock().unwrap().clone()
         }
     }
 
@@ -14155,6 +14958,7 @@ mod tests {
         ] {
             let options = SessionOptions {
                 quality,
+                video_codec: VideoCodec::H264,
                 rotation: 90,
                 fullscreen: true,
                 always_on_top: true,
@@ -14627,6 +15431,8 @@ mod tests {
         store: SessionStore,
         killed: Arc<Mutex<bool>>,
         starts: Arc<Mutex<Vec<SessionOptions>>>,
+        encoder_probe: Arc<Mutex<Result<VideoEncoderSupport, AppError>>>,
+        encoder_probe_calls: Arc<Mutex<Vec<String>>>,
     }
 
     /// 启动一个使用默认参数的会话。
@@ -14634,6 +15440,8 @@ mod tests {
         let mirror = FakeMirror::running();
         let killed = Arc::clone(&mirror.killed);
         let starts = Arc::clone(&mirror.starts);
+        let encoder_probe = Arc::clone(&mirror.encoder_probe);
+        let encoder_probe_calls = Arc::clone(&mirror.encoder_probe_calls);
         let runtimes = runtimes(
             FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]),
             mirror,
@@ -14652,7 +15460,170 @@ mod tests {
             store,
             killed,
             starts,
+            encoder_probe,
+            encoder_probe_calls,
         }
+    }
+
+    #[test]
+    fn video_codec_serde_defaults_to_h264_and_accepts_only_stable_names() {
+        let defaults: SessionOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.video_codec, VideoCodec::H264);
+
+        for (raw, expected) in [
+            ("h264", VideoCodec::H264),
+            ("h265", VideoCodec::H265),
+            ("av1", VideoCodec::Av1),
+        ] {
+            let options: SessionOptions =
+                serde_json::from_str(&format!(r#"{{"video_codec":"{raw}"}}"#)).unwrap();
+            assert_eq!(options.video_codec, expected);
+        }
+
+        for raw in ["H265", "AV1", "vp9", "h266", ""] {
+            let result: Result<SessionOptions, _> =
+                serde_json::from_str(&format!(r#"{{"video_codec":"{raw}"}}"#));
+            assert!(result.is_err(), "非法 codec 必须被拒绝：{raw}");
+        }
+    }
+
+    #[test]
+    fn video_codec_mapping_is_shared_by_display_and_record_arguments() {
+        for (codec, name) in [
+            (VideoCodec::H264, "h264"),
+            (VideoCodec::H265, "h265"),
+            (VideoCodec::Av1, "av1"),
+        ] {
+            let options = SessionOptions {
+                video_codec: codec,
+                ..Default::default()
+            };
+            let display = options.arguments().unwrap();
+            let recording = options.record_arguments(None).unwrap();
+            let expected = format!("--video-codec={name}");
+            assert!(display.contains(&expected), "显示参数必须包含 {expected}");
+            assert!(
+                recording.contains(&expected),
+                "独立录制参数必须包含同一个 {expected}"
+            );
+            for arguments in [&display, &recording] {
+                assert_eq!(
+                    arguments
+                        .iter()
+                        .filter(|argument| argument.starts_with("--video-codec="))
+                        .count(),
+                    1,
+                    "每条进程参数只能显式指定一次 codec"
+                );
+            }
+
+            // 模拟当前显示选项通过 record:true 派生录制选项，codec 不得丢失。
+            let record_opts = SessionOptions {
+                record: true,
+                ..options.clone()
+            };
+            assert_eq!(record_opts.video_codec, codec);
+        }
+
+        assert_eq!(
+            encoder_list_arguments("phone"),
+            ["--serial", "phone", "--list-encoders"]
+        );
+    }
+
+    const SYNTHETIC_VIDEO_ENCODER_LIST: &str = "\
+[server] INFO: List of video encoders:
+    --video-codec=h264 --video-encoder=c2.android.avc.encoder          (sw) [vendor] (alias for OMX.google.h264.encoder)
+    --video-codec=h265 --video-encoder=c2.android.hevc.encoder         (hw) [vendor]
+    --video-codec=av1 --video-encoder=c2.android.av1.encoder         (hybrid)
+[server] INFO: List of audio encoders:
+    --audio-codec=aac --audio-encoder=c2.android.aac.encoder";
+
+    #[test]
+    fn encoder_list_parser_accepts_complete_v41_shaped_synthetic_output() {
+        let support = parse_video_encoder_list(SYNTHETIC_VIDEO_ENCODER_LIST).unwrap();
+        assert_eq!(
+            support,
+            VideoEncoderSupport {
+                h265: Some(true),
+                av1: Some(true),
+            }
+        );
+    }
+
+    #[test]
+    fn encoder_list_parser_requires_a_complete_video_section_before_reporting_false() {
+        let only_h264 = "\
+[server] INFO: List of video encoders:
+    --video-codec=h264 --video-encoder=OMX.example.avc (hw)
+[server] INFO: List of audio encoders:
+    --audio-codec=aac --audio-encoder=OMX.example.aac";
+        let support = parse_video_encoder_list(only_h264).unwrap();
+        assert_eq!(
+            support,
+            VideoEncoderSupport {
+                h265: Some(false),
+                av1: Some(false),
+            }
+        );
+
+        let truncated = SYNTHETIC_VIDEO_ENCODER_LIST
+            .split("[server] INFO: List of audio encoders:")
+            .next()
+            .unwrap();
+        assert!(
+            parse_video_encoder_list(truncated).is_err(),
+            "没有音频标题作为结束标记时，不能把列表缺失误判成明确不支持"
+        );
+        assert!(parse_video_encoder_list("").is_err());
+        assert!(parse_video_encoder_list("h265 av1 --video-codec=h265").is_err());
+    }
+
+    #[test]
+    fn encoder_list_parser_rejects_malformed_or_unknown_video_lines() {
+        let malformed = SYNTHETIC_VIDEO_ENCODER_LIST.replacen(
+            "--video-codec=h265 --video-encoder=",
+            "h265 is available; --video-encoder=",
+            1,
+        );
+        assert!(parse_video_encoder_list(&malformed).is_err());
+
+        let future_metadata = SYNTHETIC_VIDEO_ENCODER_LIST.replace("(hw) [vendor]", "(future)");
+        assert!(parse_video_encoder_list(&future_metadata).is_err());
+
+        let contradictory = SYNTHETIC_VIDEO_ENCODER_LIST.replace(
+            "[server] INFO: List of audio encoders:",
+            "[server] INFO: List of video encoders:\n    --video-codec=h264 --video-encoder=x\n[server] INFO: List of audio encoders:",
+        );
+        // 第二个视频标题属于无法识别的视频段内容，必须保守失败。
+        assert!(parse_video_encoder_list(&contradictory).is_err());
+    }
+
+    #[test]
+    fn video_encoder_probe_report_preserves_null_and_notice() {
+        let mirror = FakeMirror::running();
+        mirror.set_encoder_probe(Ok(VideoEncoderSupport {
+            h265: Some(true),
+            av1: None,
+        }));
+        let calls = Arc::clone(&mirror.encoder_probe_calls);
+        let runtimes = runtimes(
+            FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]),
+            mirror,
+        );
+
+        let report = probe_video_encoders_with(&runtimes, "phone".into()).unwrap();
+        assert_eq!(report.serial, "phone");
+        assert_eq!(report.h265, Some(true));
+        assert_eq!(report.av1, None);
+        assert_eq!(report.notice.as_deref(), Some(VIDEO_ENCODER_NOTICE));
+        assert_eq!(calls.lock().unwrap().as_slice(), ["phone"]);
+
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["serial"], "phone");
+        assert_eq!(json["h265"], true);
+        assert!(json["av1"].is_null());
+        assert!(json["notice"].is_string());
     }
 
     #[test]
@@ -14737,6 +15708,231 @@ mod tests {
             snapshot(&session.store).phase,
             SessionPhase::Streaming,
             "一个非法请求绝不能打断一次正常的镜像"
+        );
+    }
+
+    #[test]
+    fn h264_start_and_unchanged_options_never_probe_video_encoders() {
+        let session = started_session();
+        assert!(session.encoder_probe_calls.lock().unwrap().is_empty());
+
+        let update = apply_session_options_with(
+            &session.runtimes,
+            &session.store,
+            SessionOptions::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!update.applied);
+        assert!(
+            session.encoder_probe_calls.lock().unwrap().is_empty(),
+            "H.264 启动和相同选项更新都不得触发编码器探测"
+        );
+    }
+
+    #[test]
+    fn confirmed_h265_and_av1_support_allow_first_start_and_reach_recording_options() {
+        for codec in [VideoCodec::H265, VideoCodec::Av1] {
+            let mirror = FakeMirror::running();
+            mirror.set_encoder_probe(Ok(VideoEncoderSupport {
+                h265: Some(true),
+                av1: Some(true),
+            }));
+            let calls = Arc::clone(&mirror.encoder_probe_calls);
+            let starts = Arc::clone(&mirror.starts);
+            let runtimes = runtimes(
+                FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]),
+                mirror,
+            );
+            let store = SessionStore::default();
+
+            start_mirroring_with(
+                &runtimes,
+                &store,
+                "phone".into(),
+                SessionOptions {
+                    video_codec: codec,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(snapshot(&store).phase, SessionPhase::Streaming);
+            assert_eq!(starts.lock().unwrap()[0].video_codec, codec);
+            assert_eq!(calls.lock().unwrap().as_slice(), ["phone"]);
+            let (_, current) = running_session_options(&store, None).unwrap();
+            assert_eq!(current.video_codec, codec);
+            let record_opts = SessionOptions {
+                record: true,
+                ..current
+            };
+            assert_eq!(record_opts.video_codec, codec);
+        }
+    }
+
+    #[test]
+    fn non_h264_false_and_unknown_probe_results_are_rejected_before_reserving_session() {
+        let unsupported_cases = [
+            (VideoCodec::H265, Some(false)),
+            (VideoCodec::Av1, Some(false)),
+        ];
+        for (codec, capability) in unsupported_cases {
+            let support = match codec {
+                VideoCodec::H265 => VideoEncoderSupport {
+                    h265: capability,
+                    ..Default::default()
+                },
+                VideoCodec::Av1 => VideoEncoderSupport {
+                    av1: capability,
+                    ..Default::default()
+                },
+                VideoCodec::H264 => unreachable!(),
+            };
+            let mirror = FakeMirror::running();
+            mirror.set_encoder_probe(Ok(support));
+            let starts = Arc::clone(&mirror.starts);
+            let runtimes = runtimes(
+                FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]),
+                mirror,
+            );
+            let store = SessionStore::default();
+
+            let error = start_mirroring_with(
+                &runtimes,
+                &store,
+                "phone".into(),
+                SessionOptions {
+                    video_codec: codec,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "video_codec_unsupported");
+            assert!(error.recovery.contains("改选 H.264"));
+            assert!(starts.lock().unwrap().is_empty());
+            assert_eq!(snapshot(&store).phase, SessionPhase::Idle);
+            assert!(snapshot(&store).serial.is_none());
+        }
+
+        for codec in [VideoCodec::H265, VideoCodec::Av1] {
+            for probe_result in [
+                Ok(VideoEncoderSupport::default()),
+                Err(encoder_probe_error(
+                    "video_encoder_probe_timeout",
+                    "timeout",
+                )),
+            ] {
+                let mirror = FakeMirror::running();
+                mirror.set_encoder_probe(probe_result);
+                let starts = Arc::clone(&mirror.starts);
+                let runtimes = runtimes(
+                    FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]),
+                    mirror,
+                );
+                let store = SessionStore::default();
+
+                let error = start_mirroring_with(
+                    &runtimes,
+                    &store,
+                    "phone".into(),
+                    SessionOptions {
+                        video_codec: codec,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap_err();
+                assert_eq!(error.code, "video_codec_unknown");
+                assert!(error.recovery.contains("改选 H.264"));
+                assert!(starts.lock().unwrap().is_empty());
+                assert_eq!(
+                    snapshot(&store).phase,
+                    SessionPhase::Idle,
+                    "门控发生在 reserve 之前，不得留下 Connecting"
+                );
+                assert!(snapshot(&store).error.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_codec_update_keeps_old_process_and_same_option_update_skips_probe() {
+        let session = started_session();
+        let requested = SessionOptions {
+            video_codec: VideoCodec::H265,
+            ..Default::default()
+        };
+
+        *session.encoder_probe.lock().unwrap() = Ok(VideoEncoderSupport::default());
+        let error = apply_session_options_with(
+            &session.runtimes,
+            &session.store,
+            requested.clone(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "video_codec_unknown");
+        assert_eq!(session.starts.lock().unwrap().len(), 1);
+        assert!(!*session.killed.lock().unwrap());
+        assert_eq!(snapshot(&session.store).phase, SessionPhase::Streaming);
+        assert_eq!(
+            running_session_options(&session.store, None)
+                .unwrap()
+                .1
+                .video_codec,
+            VideoCodec::H264
+        );
+
+        *session.encoder_probe.lock().unwrap() = Ok(VideoEncoderSupport {
+            h265: Some(false),
+            av1: Some(false),
+        });
+        let error = apply_session_options_with(
+            &session.runtimes,
+            &session.store,
+            requested.clone(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "video_codec_unsupported");
+        assert_eq!(session.starts.lock().unwrap().len(), 1);
+        assert!(!*session.killed.lock().unwrap());
+        assert_eq!(snapshot(&session.store).phase, SessionPhase::Streaming);
+
+        *session.encoder_probe.lock().unwrap() = Ok(VideoEncoderSupport {
+            h265: Some(true),
+            av1: Some(false),
+        });
+        let update = apply_session_options_with(
+            &session.runtimes,
+            &session.store,
+            requested.clone(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(update.applied);
+        assert_eq!(session.starts.lock().unwrap().len(), 2);
+        assert_eq!(
+            session.starts.lock().unwrap()[1].video_codec,
+            VideoCodec::H265
+        );
+        assert!(*session.killed.lock().unwrap());
+
+        let calls_before_same_update = session.encoder_probe_calls.lock().unwrap().len();
+        let same =
+            apply_session_options_with(&session.runtimes, &session.store, requested, None, None)
+                .unwrap();
+        assert!(!same.applied);
+        assert_eq!(
+            session.encoder_probe_calls.lock().unwrap().len(),
+            calls_before_same_update,
+            "current == options 必须先返回，相同选项不重复探测"
         );
     }
 
@@ -16495,7 +17691,9 @@ mod tests {
     fn mic_audio_is_off_by_default_and_emits_audio_source_mic_only_when_enabled() {
         // X10-186：默认关闭，不传 --audio-source（保持 scrcpy 默认 output）。
         let args = SessionOptions::default().arguments().unwrap();
-        assert!(!args.iter().any(|argument| argument.contains("audio-source")));
+        assert!(!args
+            .iter()
+            .any(|argument| argument.contains("audio-source")));
 
         // 开启后显式传 --audio-source=mic（采集手机麦克风）。
         let on = SessionOptions {
@@ -16997,6 +18195,42 @@ mod tests {
     }
 
     #[test]
+    fn app_details_reads_version_and_sums_all_split_apk_sizes() {
+        assert_eq!(
+            parse_package_version("Packages:\n  versionName=1.2.3\n"),
+            Some("1.2.3".to_owned())
+        );
+        assert_eq!(parse_package_version("versionName=null\n"), None);
+
+        let mut adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
+        adb.apk_paths_output = Some(
+            "package:/data/app/com.example.app/base.apk\n\
+             package:/data/app/com.example.app/split_config.arm64.apk\n"
+                .to_owned(),
+        );
+        adb.app_version_output = Some("Package [com.example.app]\n versionName=9.8.7\n".to_owned());
+        adb.apk_size_outputs.lock().unwrap().extend([100u64, 23]);
+        let runtimes = screenshot_runtimes(adb);
+
+        let details =
+            device_app_details_with(&runtimes, "phone".into(), "com.example.app".into()).unwrap();
+        assert_eq!(details.version.as_deref(), Some("9.8.7"));
+        assert_eq!(details.apk_bytes, Some(123));
+        assert_eq!(details.notice, None);
+
+        let mut adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
+        adb.apk_paths_output =
+            Some("package:/data/app/base.apk\npackage:/data/app/split.apk".into());
+        adb.app_version_output = Some("versionName=1.0\n".into());
+        adb.apk_size_outputs.lock().unwrap().push_back(50);
+        let runtimes = screenshot_runtimes(adb);
+        let partial =
+            device_app_details_with(&runtimes, "phone".into(), "com.example.app".into()).unwrap();
+        assert_eq!(partial.apk_bytes, None);
+        assert!(partial.notice.unwrap().contains("未显示不完整合计"));
+    }
+
+    #[test]
     fn launch_and_uninstall_require_ready_device_and_record_calls() {
         let adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
         let calls = Arc::clone(&adb.calls);
@@ -17076,23 +18310,32 @@ mod tests {
         let runtimes = screenshot_runtimes(adb);
         let directory = scratch_dir("apk-export");
 
-        let receipt =
-            export_apk_with(&runtimes, &directory, "phone".into(), "com.example.app".into())
-                .unwrap();
+        let receipt = export_apk_with(
+            &runtimes,
+            &directory,
+            "phone".into(),
+            "com.example.app".into(),
+        )
+        .unwrap();
 
         assert_eq!(receipt.package, "com.example.app");
         assert_eq!(receipt.files.len(), 2, "split APK 应导出多个文件");
-        assert_eq!(receipt.total_bytes, 24, "两个文件各 12 字节（device-bytes）");
+        assert_eq!(
+            receipt.total_bytes, 24,
+            "两个文件各 12 字节（device-bytes）"
+        );
         assert!(receipt.dir.ends_with("com.example.app"));
         assert!(receipt.files[0].name.ends_with("base.apk"));
-        assert!(receipt.files[1].name.ends_with("split_config.arm64_v8a.apk"));
+        assert!(receipt.files[1]
+            .name
+            .ends_with("split_config.arm64_v8a.apk"));
         assert!(fs::metadata(&receipt.files[0].path).unwrap().len() > 0);
         assert!(fs::metadata(&receipt.files[1].path).unwrap().len() > 0);
         let recorded = calls.lock().unwrap().clone();
         assert!(recorded.contains(&"pm_path com.example.app phone".to_owned()));
-        assert!(recorded.iter().any(|c| c.starts_with(
-            "pull phone /data/app/~~x/com.example.app/base.apk"
-        )));
+        assert!(recorded
+            .iter()
+            .any(|c| c.starts_with("pull phone /data/app/~~x/com.example.app/base.apk")));
         assert!(recorded
             .iter()
             .any(|c| c.contains("split_config.arm64_v8a.apk")));
@@ -17104,13 +18347,20 @@ mod tests {
         let calls = Arc::clone(&adb.calls);
         let runtimes = screenshot_runtimes(adb);
         let directory = scratch_dir("apk-export-unready");
-        let error = export_apk_with(&runtimes, &directory, "phone".into(), "com.example.app".into())
-            .unwrap_err();
+        let error = export_apk_with(
+            &runtimes,
+            &directory,
+            "phone".into(),
+            "com.example.app".into(),
+        )
+        .unwrap_err();
         assert_eq!(error.code, "device_unauthorized");
         assert!(calls.lock().unwrap().is_empty(), "未授权设备不得发命令");
 
-        let runtimes =
-            screenshot_runtimes(FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]));
+        let runtimes = screenshot_runtimes(FakeAdb::with_devices(vec![device(
+            "phone",
+            DeviceState::Ready,
+        )]));
         let error = export_apk_with(&runtimes, &directory, "phone".into(), "bad package".into())
             .unwrap_err();
         assert_eq!(error.code, "app_package_invalid");
@@ -17122,8 +18372,13 @@ mod tests {
         let adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
         let runtimes = screenshot_runtimes(adb);
         let directory = scratch_dir("apk-export-empty");
-        let error = export_apk_with(&runtimes, &directory, "phone".into(), "com.example.app".into())
-            .unwrap_err();
+        let error = export_apk_with(
+            &runtimes,
+            &directory,
+            "phone".into(),
+            "com.example.app".into(),
+        )
+        .unwrap_err();
         assert_eq!(error.code, "apk_export_no_apk");
     }
 
@@ -17189,7 +18444,8 @@ mod tests {
 
     #[test]
     fn parse_meminfo_kb_parses_total_avail() {
-        let sample = "MemTotal:       3987644 kB\nMemAvailable:   1234567 kB\nMemFree:         500000 kB\n";
+        let sample =
+            "MemTotal:       3987644 kB\nMemAvailable:   1234567 kB\nMemFree:         500000 kB\n";
         assert_eq!(parse_meminfo_kb(sample, "MemTotal:"), Some(3987644));
         assert_eq!(parse_meminfo_kb(sample, "MemAvailable:"), Some(1234567));
         assert_eq!(parse_meminfo_kb(sample, "Missing:"), None);
@@ -17239,14 +18495,18 @@ mod tests {
         assert!(calls.lock().unwrap().is_empty(), "未授权设备不得发命令");
 
         // 音量越界：校验先行。
-        let runtimes =
-            screenshot_runtimes(FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]));
+        let runtimes = screenshot_runtimes(FakeAdb::with_devices(vec![device(
+            "phone",
+            DeviceState::Ready,
+        )]));
         let error = set_device_volume_with(&runtimes, "phone".into(), 16).unwrap_err();
         assert_eq!(error.code, "volume_out_of_range");
 
         // 就绪设备：正常下发（亮度无上界检查，值本身是 u8）。
-        let runtimes =
-            screenshot_runtimes(FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]));
+        let runtimes = screenshot_runtimes(FakeAdb::with_devices(vec![device(
+            "phone",
+            DeviceState::Ready,
+        )]));
         set_device_brightness_with(&runtimes, "phone".into(), 200).unwrap();
         set_device_volume_with(&runtimes, "phone".into(), 10).unwrap();
     }
@@ -17339,7 +18599,10 @@ mod tests {
         assert_eq!(snap.performance.temperature, Some(33.0));
         // 存储分析：df 仍在（总/已用/可用），du 已移出 → top_dirs 空
         assert_eq!(snap.storage.total.as_deref(), Some("107G"));
-        assert!(snap.storage.top_dirs.is_empty(), "du 已移出快照，top_dirs 应为空");
+        assert!(
+            snap.storage.top_dirs.is_empty(),
+            "du 已移出快照，top_dirs 应为空"
+        );
     }
 
     #[test]
@@ -17368,23 +18631,29 @@ mod tests {
     #[test]
     fn device_info_snapshot_issues_one_adb_call() {
         let mut adb = FakeAdb::with_devices(vec![device("phone", DeviceState::Ready)]);
-        adb.info_snapshot_output = Some(concat!(
-            "\nMDBAT\nlevel: 90\n",
-            "\nMDDF1\n",
-            "\nMDBRIGHT\n255\n",
-            "\nMDVOL\nCurrent volume: 7 (stream 3, ...)\n",
-            "\nMDTOP\n",
-            "\nMDMEM\n",
-            "\nMDDF2\n",
-            "\nMDEND\n",
-        ).to_owned());
+        adb.info_snapshot_output = Some(
+            concat!(
+                "\nMDBAT\nlevel: 90\n",
+                "\nMDDF1\n",
+                "\nMDBRIGHT\n255\n",
+                "\nMDVOL\nCurrent volume: 7 (stream 3, ...)\n",
+                "\nMDTOP\n",
+                "\nMDMEM\n",
+                "\nMDDF2\n",
+                "\nMDEND\n",
+            )
+            .to_owned(),
+        );
         let calls = Arc::clone(&adb.calls);
         let runtimes = screenshot_runtimes(adb);
         let snap = device_info_snapshot_with(&runtimes, "phone".into()).unwrap();
         let recorded = calls.lock().unwrap().clone();
         // 整页只发一条 info_snapshot，不再并发 battery/display/performance/storage。
         assert_eq!(
-            recorded.iter().filter(|c| c.starts_with("info_snapshot")).count(),
+            recorded
+                .iter()
+                .filter(|c| c.starts_with("info_snapshot"))
+                .count(),
             1
         );
         assert!(
@@ -17409,10 +18678,15 @@ mod tests {
             "phone_search_query_invalid"
         );
         assert_eq!(
-            validate_phone_search_query(&"x".repeat(65)).unwrap_err().code,
+            validate_phone_search_query(&"x".repeat(65))
+                .unwrap_err()
+                .code,
             "phone_search_query_invalid"
         );
-        assert_eq!(validate_phone_search_query("report_2024").unwrap(), "report_2024");
+        assert_eq!(
+            validate_phone_search_query("report_2024").unwrap(),
+            "report_2024"
+        );
         assert_eq!(validate_phone_search_query("a-b_c.d").unwrap(), "a-b_c.d");
 
         // 解析 `find` 结果行。
@@ -17454,8 +18728,7 @@ mod tests {
              --- du ---\n1.2G\t/storage/emulated/0/Android\n"
                 .to_owned(),
         );
-        adb.search_output =
-            Some("/storage/emulated/0/Download/report.pdf\n".to_owned());
+        adb.search_output = Some("/storage/emulated/0/Download/report.pdf\n".to_owned());
         let runtimes = screenshot_runtimes(adb);
         let analysis = storage_analysis_with(&runtimes, "phone".into()).unwrap();
         assert_eq!(analysis.total.as_deref(), Some("107G"));
@@ -17898,7 +19171,9 @@ mod tests {
             vec![None],
             "没开录制时不得给镜像进程传任何录制路径"
         );
-        assert!(current_recording_for_serial_with(&store, None).unwrap().is_none());
+        assert!(current_recording_for_serial_with(&store, None)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -17951,7 +19226,9 @@ mod tests {
             "录制路径必须原样交给独立录制进程，不能由前端拼本机路径"
         );
 
-        let recording = current_recording_for_serial_with(&store, None).unwrap().unwrap();
+        let recording = current_recording_for_serial_with(&store, None)
+            .unwrap()
+            .unwrap();
         assert_eq!(recording.file_name, "MirrorDock-20260928-171825.mp4");
         assert!(recording.active, "录制进程还在跑，录像就还在写");
 
@@ -18118,7 +19395,9 @@ mod tests {
         );
         // 非 mp4 后缀：拒绝。
         assert_eq!(
-            convert_recording_to_gif_with("/tmp/clip.mov").unwrap_err().code,
+            convert_recording_to_gif_with("/tmp/clip.mov")
+                .unwrap_err()
+                .code,
             "gif_input_invalid"
         );
         // 绝对路径但文件不存在：如实说找不到。
@@ -18390,7 +19669,10 @@ mod tests {
             "显示进程只启动一次，开录不得重启它"
         );
         assert!(
-            current_recording_for_serial_with(&store, None).unwrap().unwrap().active,
+            current_recording_for_serial_with(&store, None)
+                .unwrap()
+                .unwrap()
+                .active,
             "录制中状态由独立录制进程决定"
         );
 
@@ -18401,7 +19683,12 @@ mod tests {
         let stopped = stop_recording_with(&store, None).unwrap().unwrap();
         assert!(!stopped.active);
         assert_eq!(starts.lock().unwrap().len(), 1, "停录也不重启显示进程");
-        assert!(!current_recording_for_serial_with(&store, None).unwrap().unwrap().active);
+        assert!(
+            !current_recording_for_serial_with(&store, None)
+                .unwrap()
+                .unwrap()
+                .active
+        );
         let _ = recorder_starts; // FakeMirror::start_recorder 的调用记录在集成路径断言
 
         let _ = fs::remove_dir_all(&directory);
@@ -18520,7 +19807,10 @@ mod tests {
             "必须把演示文件推到手机，实际调用：{calls:?}"
         );
         assert!(
-            calls.contains(&"open_phone_file phone /sdcard/Pictures/MirrorDock演示/演示_页面_1.png image/png".into()),
+            calls.contains(
+                &"open_phone_file phone /sdcard/Pictures/MirrorDock演示/演示_页面_1.png image/png"
+                    .into()
+            ),
             "推送后必须用 VIEW 打开（镜像随之显示），实际调用：{calls:?}"
         );
 
@@ -18930,10 +20220,15 @@ mod tests {
         let row = "Row: 0 _id=100, _display_name=2026, 五月 照片.jpg, _data=/storage/emulated/0/Pictures/WeiXin/2026, 五月 照片.jpg, date_added=1783303606, _size=12345";
         let item = parse_media_row(row).unwrap();
         assert_eq!(item.name, "2026, 五月 照片.jpg");
-        assert_eq!(item.path, "/storage/emulated/0/Pictures/WeiXin/2026, 五月 照片.jpg");
+        assert_eq!(
+            item.path,
+            "/storage/emulated/0/Pictures/WeiXin/2026, 五月 照片.jpg"
+        );
         assert_eq!(item.date_added, 1783303606);
         assert_eq!(item.size, 12345);
-        assert!(parse_media_row("Row: 1 _id=1, _display_name=a.txt, _data=/sdcard/a.txt").is_none());
+        assert!(
+            parse_media_row("Row: 1 _id=1, _display_name=a.txt, _data=/sdcard/a.txt").is_none()
+        );
     }
 
     #[test]
@@ -18943,7 +20238,10 @@ mod tests {
         let item = parse_media_row(row).unwrap();
         assert_eq!(item.id, "1000000127");
         assert_eq!(item.name, "wx_camera_1774426774582.jpg");
-        assert_eq!(item.path, "/storage/emulated/0/Pictures/WeiXin/wx_camera_1774426774582.jpg");
+        assert_eq!(
+            item.path,
+            "/storage/emulated/0/Pictures/WeiXin/wx_camera_1774426774582.jpg"
+        );
         assert_eq!(item.date_added, 1774426774);
         assert_eq!(item.size, 742318);
     }
@@ -18972,7 +20270,10 @@ mod tests {
     fn scrcpy_virtual_display_id_is_found_from_dumpsys() {
         let dump = "Display 0:\n  mDisplayId=0\n  mPrimaryDisplayDevice=内置屏幕\n\nDisplay 7:\n  mDisplayId=7\n  mPrimaryDisplayDevice=scrcpy\n";
         assert_eq!(find_scrcpy_display_id(dump), Some(7));
-        assert_eq!(find_scrcpy_display_id("Display 0:\n  mPrimaryDisplayDevice=内置屏幕\n"), None);
+        assert_eq!(
+            find_scrcpy_display_id("Display 0:\n  mPrimaryDisplayDevice=内置屏幕\n"),
+            None
+        );
     }
 
     #[test]
@@ -18988,9 +20289,16 @@ mod tests {
             "Screenshot_2026-11-30_01-49-52-017Z-53f6fefe_{}.png",
             "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
         );
-        assert!(long_name.len() > MAX_TRANSFER_NAME_LEN, "测试文件名必须超过 128 字符，实际 {}", long_name.len());
+        assert!(
+            long_name.len() > MAX_TRANSFER_NAME_LEN,
+            "测试文件名必须超过 128 字符，实际 {}",
+            long_name.len()
+        );
         // 旧逻辑：validate_transfer_name 会拒绝超长文件名。
-        assert!(validate_transfer_name(&long_name).is_err(), "旧校验应拒绝超长文件名");
+        assert!(
+            validate_transfer_name(&long_name).is_err(),
+            "旧校验应拒绝超长文件名"
+        );
         // 新逻辑：扩展名提取 + 校验（与 fetch_gallery_preview_with 一致），应接受。
         let extension = Path::new(&long_name)
             .extension()
@@ -19000,7 +20308,10 @@ mod tests {
         assert!(extension.len() <= 8 && extension.bytes().all(|b| b.is_ascii_alphanumeric()));
         // 含空格/中文的长文件名也应能取扩展名（预览不受文件名字符集限制）。
         let spaced = "我的 截图 2026-11-30 01.49.52.png";
-        let ext = Path::new(spaced).extension().and_then(|v| v.to_str()).unwrap_or("jpg");
+        let ext = Path::new(spaced)
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or("jpg");
         assert_eq!(ext, "png");
     }
 
@@ -19022,25 +20333,32 @@ mod tests {
         assert_eq!(items.len(), 4);
         assert_eq!(items[0].name, "new.jpg");
         assert_eq!(items[2].kind, "image");
-        assert!(calls.lock().unwrap().iter().any(|c| c.contains("media_query phone images")));
-        assert!(calls.lock().unwrap().iter().any(|c| c.contains("media_query phone video")));
+        assert!(calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.contains("media_query phone images")));
+        assert!(calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.contains("media_query phone video")));
     }
 
     #[test]
     fn desktop_restore_only_targets_the_scrcpy_display() {
         let adb = FakeAdb {
             devices: vec![device("phone", DeviceState::Ready)],
-            full_display_dump: Some("Display 7:\n  mDisplayId=7\n  mPrimaryDisplayDevice=scrcpy\n".into()),
+            full_display_dump: Some(
+                "Display 7:\n  mDisplayId=7\n  mPrimaryDisplayDevice=scrcpy\n".into(),
+            ),
             ..FakeAdb::default()
         };
         let calls = Arc::clone(&adb.calls);
         let runtimes = screenshot_runtimes(adb);
-        let note = restore_desktop_display_with(
-            &runtimes,
-            "phone".into(),
-            Some("com.example.app".into()),
-        )
-        .unwrap();
+        let note =
+            restore_desktop_display_with(&runtimes, "phone".into(), Some("com.example.app".into()))
+                .unwrap();
         assert!(note.contains('7'));
         assert!(calls
             .lock()
@@ -19117,7 +20435,10 @@ mod tests {
         // 一条多点自由绘制（含密集抖动点）→ 抽稀后逐段 swipe，且不超上限。
         let mut points = vec![StrokePoint { x: 0, y: 0 }, StrokePoint { x: 5, y: 5 }]; // 密集
         for i in 0..20 {
-            points.push(StrokePoint { x: 20 * i, y: 20 * i });
+            points.push(StrokePoint {
+                x: 20 * i,
+                y: 20 * i,
+            });
         }
         inject_device_stroke_with(&runtimes, "phone".into(), points.clone(), 500).unwrap();
         let calls = calls.lock().unwrap().clone();
@@ -19141,7 +20462,10 @@ mod tests {
 
         // 超长笔画：强制段数上限，均匀抽样后仍 ≤ 上限。
         let long: Vec<StrokePoint> = (0..500)
-            .map(|i| StrokePoint { x: i * 2, y: (i % 50) * 3 })
+            .map(|i| StrokePoint {
+                x: i * 2,
+                y: (i % 50) * 3,
+            })
             .collect();
         let decimated = decimate_stroke(&long).unwrap();
         assert!(
@@ -20033,131 +21357,138 @@ mod tests {
     }
 }
 
-    // -- X10-166 文件管理：路径校验与目录清单解析（纯函数，无 adb） --
+// -- X10-166 文件管理：路径校验与目录清单解析（纯函数，无 adb） --
 
-    #[test]
-    fn phone_path_accepts_public_storage_roots() {
-        assert!(validate_phone_path("/storage/emulated/0").is_ok());
-        assert!(validate_phone_path("/sdcard").is_ok());
-        assert!(validate_phone_path("/sdcard/Download").is_ok());
-        assert!(validate_phone_path("/storage/emulated/0/DCIM/Camera").is_ok());
-        assert!(validate_phone_path("/sdcard/Download/MirrorDock/").is_ok());
-    }
+#[test]
+fn phone_path_accepts_public_storage_roots() {
+    assert!(validate_phone_path("/storage/emulated/0").is_ok());
+    assert!(validate_phone_path("/sdcard").is_ok());
+    assert!(validate_phone_path("/sdcard/Download").is_ok());
+    assert!(validate_phone_path("/storage/emulated/0/DCIM/Camera").is_ok());
+    assert!(validate_phone_path("/sdcard/Download/MirrorDock/").is_ok());
+}
 
-    #[test]
-    fn phone_path_rejects_escape_and_restricted() {
-        assert!(validate_phone_path("").is_err());
-        assert!(validate_phone_path("relative/path").is_err());
-        assert!(validate_phone_path("/etc/passwd").is_err());
-        assert!(validate_phone_path("/sdcard/../etc").is_err());
-        assert!(validate_phone_path("/data/data/com.x").is_err());
-        assert!(validate_phone_path("/sdcard/Android/data").is_err());
-        assert!(validate_phone_path("/sdcard/Android/obb").is_err());
-    }
+#[test]
+fn phone_path_rejects_escape_and_restricted() {
+    assert!(validate_phone_path("").is_err());
+    assert!(validate_phone_path("relative/path").is_err());
+    assert!(validate_phone_path("/etc/passwd").is_err());
+    assert!(validate_phone_path("/sdcard/../etc").is_err());
+    assert!(validate_phone_path("/data/data/com.x").is_err());
+    assert!(validate_phone_path("/sdcard/Android/data").is_err());
+    assert!(validate_phone_path("/sdcard/Android/obb").is_err());
+}
 
-    #[test]
-    fn phone_name_rejects_separators_and_dots() {
-        assert!(validate_phone_name("new folder").is_ok());
-        assert!(validate_phone_name("a.txt").is_ok());
-        assert!(validate_phone_name("").is_err());
-        assert!(validate_phone_name("../x").is_err());
-        assert!(validate_phone_name("a/b").is_err());
-        assert!(validate_phone_name(".").is_err());
-        assert!(validate_phone_name("..").is_err());
-    }
+#[test]
+fn phone_name_rejects_separators_and_dots() {
+    assert!(validate_phone_name("new folder").is_ok());
+    assert!(validate_phone_name("a.txt").is_ok());
+    assert!(validate_phone_name("").is_err());
+    assert!(validate_phone_name("../x").is_err());
+    assert!(validate_phone_name("a/b").is_err());
+    assert!(validate_phone_name(".").is_err());
+    assert!(validate_phone_name("..").is_err());
+}
 
-    #[test]
-    fn parse_phone_listing_reads_dirs_files_and_sizes() {
-        let raw = "total 4096\n\
+#[test]
+fn parse_phone_listing_reads_dirs_files_and_sizes() {
+    let raw = "total 4096\n\
             drwxrwx--x 2 root sdcard_rw 4096 2024-01-01 12:00 Documents\n\
             -rw-rw---- 1 root sdcard_rw 12345 2024-01-02 08:30 report final.txt\n\
             -rw-rw---- 1 root sdcard_rw 678 2024-01-03 09:00 small.jpg\n";
-        let entries = parse_phone_listing(raw);
-        assert_eq!(entries.len(), 3);
-        assert_eq!(entries[0].name, "Documents");
-        assert_eq!(entries[0].kind, "dir");
-        assert_eq!(entries[1].name, "report final.txt");
-        assert_eq!(entries[1].kind, "file");
-        assert_eq!(entries[1].size, 12345);
-        assert_eq!(entries[2].name, "small.jpg");
-        assert_eq!(entries[2].size, 678);
-        assert!(entries[0].modified > 0);
-    }
+    let entries = parse_phone_listing(raw);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].name, "Documents");
+    assert_eq!(entries[0].kind, "dir");
+    assert_eq!(entries[1].name, "report final.txt");
+    assert_eq!(entries[1].kind, "file");
+    assert_eq!(entries[1].size, 12345);
+    assert_eq!(entries[2].name, "small.jpg");
+    assert_eq!(entries[2].size, 678);
+    assert!(entries[0].modified > 0);
+}
 
-    #[test]
-    fn parse_phone_listing_skips_total_and_dot_entries() {
-        let raw = "total 0\n\
+#[test]
+fn parse_phone_listing_skips_total_and_dot_entries() {
+    let raw = "total 0\n\
             drwxrwx--x 1 root sdcard_rw 4096 2024-01-01 12:00 .\n\
             drwxrwx--x 1 root sdcard_rw 4096 2024-01-01 12:00 ..\n\
             -rw-rw---- 1 root sdcard_rw 5 2024-01-01 12:00 x.txt\n";
-        let entries = parse_phone_listing(raw);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "x.txt");
-    }
+    let entries = parse_phone_listing(raw);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "x.txt");
+}
 
-    #[test]
-    fn parse_phone_listing_ignores_malformed_lines() {
-        let raw = "total 4\nnot enough fields\n-rw-rw---- 1 root sdcard_rw 100 2024-01-01 12:00 ok.txt\n";
-        let entries = parse_phone_listing(raw);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "ok.txt");
-    }
+#[test]
+fn parse_phone_listing_ignores_malformed_lines() {
+    let raw =
+        "total 4\nnot enough fields\n-rw-rw---- 1 root sdcard_rw 100 2024-01-01 12:00 ok.txt\n";
+    let entries = parse_phone_listing(raw);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "ok.txt");
+}
 
-    #[test]
-    fn toybox_mtime_parses_full_dates_only() {
-        assert!(parse_toybox_mtime(&["2024-01-02", "08:30", "x"]) > 0);
-        assert_eq!(parse_toybox_mtime(&["01-02", "08:30", "x"]), 0); // 省略年份不猜
-        assert_eq!(parse_toybox_mtime(&["bad", "time", "x"]), 0);
-        assert_eq!(parse_toybox_mtime(&["2024-13-99", "25:99", "x"]), 0);
-    }
+#[test]
+fn toybox_mtime_parses_full_dates_only() {
+    assert!(parse_toybox_mtime(&["2024-01-02", "08:30", "x"]) > 0);
+    assert_eq!(parse_toybox_mtime(&["01-02", "08:30", "x"]), 0); // 省略年份不猜
+    assert_eq!(parse_toybox_mtime(&["bad", "time", "x"]), 0);
+    assert_eq!(parse_toybox_mtime(&["2024-13-99", "25:99", "x"]), 0);
+}
 
-    #[test]
-    fn days_from_civil_matches_epoch() {
-        // 1970-01-01 = 0 天
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
-        // 2024-01-01 = 19723 天（已知锚点）
-        assert_eq!(days_from_civil(2024, 1, 1), 19723);
-    }
+#[test]
+fn days_from_civil_matches_epoch() {
+    // 1970-01-01 = 0 天
+    assert_eq!(days_from_civil(1970, 1, 1), 0);
+    // 2024-01-01 = 19723 天（已知锚点）
+    assert_eq!(days_from_civil(2024, 1, 1), 19723);
+}
 
-    #[test]
-    fn build_move_window_script_targets_pid_with_rounded_coords() {
-        let script = build_move_window_script(4321, 100.0, 200.0);
-        assert!(script.contains("unix id is 4321"));
-        assert!(script.contains("{100, 200}"));
-        // 浮点尾巴必须取整，避免 AppleScript 解析出 199.99999。
-        let script2 = build_move_window_script(7, 640.4, 480.6);
-        assert!(script2.contains("{640, 481}"));
-    }
+#[test]
+fn build_move_window_script_targets_pid_with_rounded_coords() {
+    let script = build_move_window_script(4321, 100.0, 200.0);
+    assert!(script.contains("unix id is 4321"));
+    assert!(script.contains("{100, 200}"));
+    // 浮点尾巴必须取整，避免 AppleScript 解析出 199.99999。
+    let script2 = build_move_window_script(7, 640.4, 480.6);
+    assert!(script2.contains("{640, 481}"));
+}
 
-    #[test]
-    fn arrange_with_no_sessions_reports_no_windows() {
-        let store = SessionStore::default();
-        // 无会话 → total=0，note 说明。
-        let pairs = running_session_pids(&store);
-        assert!(pairs.is_empty());
-    }
+#[test]
+fn arrange_with_no_sessions_reports_no_windows() {
+    let store = SessionStore::default();
+    // 无会话 → total=0，note 说明。
+    let pairs = running_session_pids(&store);
+    assert!(pairs.is_empty());
+}
 
-    #[test]
-    fn grid_positions_fit_within_work_area_for_many_windows() {
-        use window_locate::{grid_positions, Rect};
-        let work = Rect::new(0.0, 0.0, 1920.0, 1080.0);
-        for count in 1..=8 {
-            let positions = grid_positions(count, work, 24.0);
-            assert_eq!(positions.len(), count);
-            for (x, y) in &positions {
-                assert!(*x >= 0.0 && *x < 1920.0, "x out of range for count {count}");
-                assert!(*y >= 0.0 && *y < 1080.0, "y out of range for count {count}");
-            }
+#[test]
+fn grid_positions_fit_within_work_area_for_many_windows() {
+    use window_locate::{grid_positions, Rect};
+    let work = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    for count in 1..=8 {
+        let positions = grid_positions(count, work, 24.0);
+        assert_eq!(positions.len(), count);
+        for (x, y) in &positions {
+            assert!(*x >= 0.0 && *x < 1920.0, "x out of range for count {count}");
+            assert!(*y >= 0.0 && *y < 1080.0, "y out of range for count {count}");
         }
     }
+}
 
-    #[test]
-    fn parse_wm_size_reads_physical_size() {
-        assert_eq!(parse_wm_size("Physical size: 1080x2400\n"), Some((1080, 2400)));
-        assert_eq!(parse_wm_size("Physical size: 1440x3120\nOverride size: 1080x2340\n"), Some((1440, 3120)));
-        // 只有 Override 行时仍取 Physical（部分设备 wm size 只打印 override）。
-        assert_eq!(parse_wm_size("Override size: 1080x2340\n"), None);
-        // 无尺寸 / 损坏 → None，不猜。
-        assert_eq!(parse_wm_size(""), None);
-        assert_eq!(parse_wm_size("Physical size: bad\n"), None);
-    }
+#[test]
+fn parse_wm_size_reads_physical_size() {
+    assert_eq!(
+        parse_wm_size("Physical size: 1080x2400\n"),
+        Some((1080, 2400))
+    );
+    assert_eq!(
+        parse_wm_size("Physical size: 1440x3120\nOverride size: 1080x2340\n"),
+        Some((1440, 3120))
+    );
+    // 只有 Override 行时仍取 Physical（部分设备 wm size 只打印 override）。
+    assert_eq!(parse_wm_size("Override size: 1080x2340\n"), None);
+    // 无尺寸 / 损坏 → None，不猜。
+    assert_eq!(parse_wm_size(""), None);
+    assert_eq!(parse_wm_size("Physical size: bad\n"), None);
+}

@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { register as registerGlobalShortcut, unregisterAll as unregisterAllGlobalShortcuts } from "@tauri-apps/plugin-global-shortcut";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFilePicker, save as saveFilePicker } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
-import { composeOptionsWithDesktop, readOptions, type DesktopPref, type SessionOptions } from "./sessionOptions";
+import { composeOptionsWithDesktop, defaultOptions, readOptions, type DesktopPref, type SessionOptions } from "./sessionOptions";
 import { installAdvancedFeatures } from "./auroraAdvanced";
+import { applyLocale, readLocale, writeLocale, type Locale } from "./i18n";
 
 /**
  * Aurora v3.2 runtime bridge.
@@ -33,6 +35,55 @@ type AdbCheck = {
 type DeviceApp = {
   name?: string | null;
   package: string;
+  version?: string | null;
+  apk_bytes?: number | null;
+};
+
+type DeviceAppDetails = {
+  package: string;
+  version?: string | null;
+  apk_bytes?: number | null;
+  notice?: string | null;
+};
+
+type AuroraApp = {
+  name: string;
+  pkg: string;
+  version?: string | null;
+  apk_bytes?: number | null;
+  details_error?: string;
+  system?: boolean;
+};
+
+type DeviceCapabilities = {
+  serial?: string;
+  label?: string;
+  android_release?: string | null;
+  sdk?: number | null;
+  mirroring_supported?: boolean | null;
+  audio_forwarding_supported?: boolean | null;
+  notices?: string[];
+};
+
+type VideoEncoderReport = {
+  serial?: string;
+  h265?: boolean | null;
+  av1?: boolean | null;
+  notice?: string | null;
+};
+
+type VideoEncoderProbeState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ready"; report: VideoEncoderReport }
+  | { status: "error"; error: string };
+
+type DeviceLockReport = {
+  keyguard?: "locked" | "unlocked" | "unknown" | string;
+  secure_lock?: boolean | null;
+  screen?: "awake" | "asleep" | "unknown" | string;
+  explanation?: string;
+  recovery?: string;
 };
 
 type MirrorSession = {
@@ -83,6 +134,7 @@ type ApkInstallReceipt = { summary?: string };
 type ApkExportReceipt = { dir?: string; files?: { path: string }[]; total_bytes?: number };
 type PhoneSearchResult = { name: string; path: string; bytes: number };
 type AppSettings = { hide_dock_icon: boolean; auto_reconnect: boolean; recording_dir?: string | null };
+type GlobalShortcutSettings = { screenshot: string; record: string; rotate: string };
 type DiagnosticsPreview = { generated_at_ms: number; app_version: string; system: string; scrcpy_available: boolean; events: unknown[] };
 type EntitlementView = { edition: string; key_id?: string | null; expires_at?: number | null };
 type ApkQueueItem = { path: string; name: string; status: "pending" | "installing" | "done" | "failed"; message?: string };
@@ -112,6 +164,7 @@ declare global {
     __AURORA__?: AuroraRuntime;
     __AURORA_INTERNAL__?: AuroraInternal;
     __AURORA_LIVE_DATA__?: Record<string, unknown>;
+    __AURORA_LOCALE__?: Locale;
     __MIRRORDOCK_LIVE__?: boolean;
   }
 }
@@ -125,7 +178,8 @@ let runtime: AuroraRuntime | null = null;
 let serial = "";
 let devices: Device[] = [];
 let lastCheck: AdbCheck | null = null;
-let liveData: Record<string, unknown> = { deviceName: "", deviceModel: "", devices: [] };
+let sessionOptions: SessionOptions = readOptions();
+let liveData: Record<string, unknown> = { deviceName: "", deviceModel: "", devices: [], serial: "", sessionOptions, shortcuts: null, logDir: "", notifyKeep: false, autostart: null, autostartBusy: false, capabilities: null, lockReport: null, supportLoading: false, deviceSessions: {} };
 const recordingsBySerial = new Map<string, Recording>();
 const mirrorSessionsBySerial = new Map<string, MirrorSession>();
 let notifications: PhoneNotification[] = [];
@@ -140,6 +194,7 @@ let connectNotice: { text: string; kind: "info" | "ok" | "warn" | "danger" } | n
 let connectBusy = false;
 let adbQrTimer: number | null = null;
 let companionQrTimer: number | null = null;
+let devicePollTimer: number | null = null;
 let deviceFiles: string[] | null = null;
 let filesBusy = false;
 let fileNotice = "";
@@ -147,16 +202,25 @@ let apkQueue: ApkQueueItem[] = [];
 let apkBusy = false;
 let apkCancelRequested = false;
 let appActionBusy = "";
+const appDetailsBusy = new Set<string>();
+const videoEncoderProbes = new Map<string, VideoEncoderProbeState>();
+const videoEncoderProbeGenerations = new Map<string, number>();
 let appNotice = "";
 let diagnostics: DiagnosticsPreview | null = null;
 let diagnosticsBusy = false;
 let appSettings: AppSettings | null = null;
+const defaultGlobalShortcuts: GlobalShortcutSettings = { screenshot: "CommandOrControl+Alt+S", record: "CommandOrControl+Alt+R", rotate: "CommandOrControl+Alt+D" };
+let globalShortcuts = readGlobalShortcuts();
+let shortcutSignature = "";
+let logDir = "";
+let logDirError = "";
 let entitlement: EntitlementView | null = null;
 let starting = false;
 let appsLoading = false;
 let appsLoadedSerial = "";
 let busyAction = "";
 const recent: string[] = [];
+publishSettingsData();
 
 function message(error: unknown, fallback: string) {
   if (typeof error === "string") return error;
@@ -165,6 +229,38 @@ function message(error: unknown, fallback: string) {
     if (typeof value === "string") return value;
   }
   return fallback;
+}
+
+const shortcutModifiers = new Set(["CommandOrControl", "Command", "Cmd", "Control", "Ctrl", "Alt", "Option", "Meta", "Super", "Shift"]);
+
+function isValidShortcut(combo: string): boolean {
+  const parts = combo.trim().split("+").map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return false;
+  const keys = parts.map((part) => part.charAt(0).toUpperCase() + part.slice(1));
+  return keys.some((key) => shortcutModifiers.has(key)) && keys.some((key) => !shortcutModifiers.has(key));
+}
+
+function readGlobalShortcuts(): GlobalShortcutSettings {
+  const next = { ...defaultGlobalShortcuts };
+  try {
+    const value = JSON.parse(localStorage.getItem("mirrordock.shortcuts") ?? "null");
+    if (value && typeof value === "object") {
+      for (const action of ["screenshot", "record", "rotate"] as const) {
+        const combo = (value as Record<string, unknown>)[action];
+        if (typeof combo === "string" && isValidShortcut(combo)) next[action] = combo.trim();
+      }
+    }
+  } catch { /* 本地设置不可用时使用默认组合。 */ }
+  return next;
+}
+
+function publishSettingsData(): void {
+  let notifyKeep = false;
+  try { notifyKeep = localStorage.getItem("mirrordock.notifyKeep") === "1"; } catch { /* optional */ }
+  const targetSerial = activeSerial();
+  const videoEncoder = targetSerial ? videoEncoderProbes.get(targetSerial) ?? { status: "idle" as const } : { status: "idle" as const };
+  liveData = { ...liveData, sessionOptions, videoEncoder, shortcuts: globalShortcuts, logDir, logDirError, notifyKeep, sessionPhase: mirrorSessionsBySerial.get(targetSerial)?.phase ?? "idle", recordingActive: Boolean(targetSerial && recordingsBySerial.get(targetSerial)?.active) };
+  window.__AURORA_LIVE_DATA__ = liveData;
 }
 
 function readyDevices(check: AdbCheck | null) {
@@ -190,14 +286,30 @@ function isMirrorActive(target: string): boolean {
 }
 
 function syncSessionChrome(): void {
+  const target = activeSerial();
+  const phase = target ? mirrorSessionsBySerial.get(target)?.phase ?? "idle" : "idle";
+  const deviceSessions = Object.fromEntries(devices.map((device) => {
+    const session = mirrorSessionsBySerial.get(device.serial);
+    return [device.serial, {
+      phase: session?.phase ?? "idle",
+      firstFrame: "unknown",
+      recording: Boolean(recordingsBySerial.get(device.serial)?.active),
+    }];
+  }));
+  liveData = { ...liveData, sessionPhase: phase, deviceSessions };
+  window.__AURORA_LIVE_DATA__ = liveData;
   if (!runtime) return;
-  runtime.state.session = activeSerial() && isMirrorActive(activeSerial()) ? "streaming" : "idle";
+  runtime.state.session = target && isMirrorActive(target) ? "streaming" : "idle";
+  runtime.renderSession?.();
 }
 
 function syncRecordingChrome(): void {
-  if (!runtime) return;
   const target = activeSerial();
-  runtime.state.recording = Boolean(target && recordingsBySerial.get(target)?.active);
+  const recording = Boolean(target && recordingsBySerial.get(target)?.active);
+  liveData = { ...liveData, recordingActive: recording };
+  window.__AURORA_LIVE_DATA__ = liveData;
+  if (!runtime) return;
+  runtime.state.recording = recording;
 }
 
 function rememberRecording(value: Recording | null | undefined, expectedSerial: string): void {
@@ -251,10 +363,11 @@ function updateDeviceChrome(check: AdbCheck | null) {
   const name = nickname || device?.label || device?.serial || "未连接手机";
   const kind = device?.connections?.some((c) => c.kind === "wifi") ? "wifi" : "usb";
   if (liveData.serial !== (device?.serial ?? "")) {
-    liveData = { ...liveData, battery: null, charging: null, storageTotal: null, storageFree: null, snapshot: null };
+    liveData = { ...liveData, battery: null, charging: null, storageTotal: null, storageFree: null, snapshot: null, capabilities: null, capabilitiesError: "", lockReport: null, lockError: "", supportLoading: false };
     appsLoadedSerial = "";
     window.__AURORA_INTERNAL__?.setApps([]);
     syncSessionChrome();
+    if (device?.state === "ready") void refreshDeviceSupport(device.serial);
     syncRecordingChrome();
     if (device?.state === "ready") {
       void refreshSessions();
@@ -263,6 +376,7 @@ function updateDeviceChrome(check: AdbCheck | null) {
   }
   liveData = {
     ...liveData,
+    serial: device?.serial ?? "",
     deviceName: name,
     deviceModel: device ? `${kind === "wifi" ? "Wi-Fi" : "USB"} · ${device.serial}` : "等待 ADB 设备与系统信息",
     scrcpyAvailable: Boolean(check?.scrcpy_available),
@@ -273,7 +387,7 @@ function updateDeviceChrome(check: AdbCheck | null) {
       kind: d.connections?.some((c) => c.kind === "wifi") ? "wifi" : "usb",
     })),
   };
-  window.__AURORA_LIVE_DATA__ = liveData;
+  publishSettingsData();
   const status = runtime.deviceStatus();
   document.title = `MirrorDock · ${name}`;
   const statusPill = document.querySelector(".top-actions .device-pill");
@@ -299,6 +413,96 @@ async function refreshDeviceSnapshot(deviceSerial: string) {
     window.__AURORA_LIVE_DATA__ = liveData;
     runtime?.render();
   } catch { /* unknown values stay em dash */ }
+}
+
+async function refreshDeviceSupport(deviceSerial: string) {
+  if (!deviceSerial) return;
+  void probeVideoEncoders(deviceSerial);
+  liveData = { ...liveData, supportLoading: true };
+  window.__AURORA_LIVE_DATA__ = liveData;
+  const [capabilities, lockReport] = await Promise.allSettled([
+    invoke<DeviceCapabilities>("probe_device_capabilities", { serial: deviceSerial }),
+    invoke<DeviceLockReport>("device_lock_report", { serial: deviceSerial }),
+  ]);
+  if (activeSerial() !== deviceSerial) return;
+  liveData = {
+    ...liveData,
+    capabilities: capabilities.status === "fulfilled" ? capabilities.value : null,
+    capabilitiesError: capabilities.status === "rejected" ? message(capabilities.reason, "无法读取设备能力。") : "",
+    lockReport: lockReport.status === "fulfilled" ? lockReport.value : null,
+    lockError: lockReport.status === "rejected" ? message(lockReport.reason, "无法读取锁屏状态。") : "",
+    supportLoading: false,
+  };
+  window.__AURORA_LIVE_DATA__ = liveData;
+  runtime?.render();
+}
+
+function confirmedVideoCodec(targetSerial: string, codec: SessionOptions["video_codec"]): boolean {
+  if (codec === "h264") return true;
+  const probe = videoEncoderProbes.get(targetSerial);
+  return probe?.status === "ready" && probe.report[codec] === true;
+}
+
+async function probeVideoEncoders(deviceSerial: string, force = false) {
+  if (!deviceSerial) return;
+  const previous = videoEncoderProbes.get(deviceSerial);
+  if (!force && (previous?.status === "loading" || previous?.status === "ready")) return;
+  const generation = (videoEncoderProbeGenerations.get(deviceSerial) ?? 0) + 1;
+  videoEncoderProbeGenerations.set(deviceSerial, generation);
+  videoEncoderProbes.set(deviceSerial, { status: "loading" });
+  if (activeSerial() === deviceSerial) {
+    publishSettingsData();
+    runtime?.render();
+  }
+  try {
+    const result = await invoke<VideoEncoderReport>("probe_video_encoders", { serial: deviceSerial });
+    if (videoEncoderProbeGenerations.get(deviceSerial) !== generation) return;
+    videoEncoderProbes.set(deviceSerial, {
+      status: "ready",
+      report: {
+        ...result,
+        serial: deviceSerial,
+        h265: result.h265 === true ? true : result.h265 === false ? false : null,
+        av1: result.av1 === true ? true : result.av1 === false ? false : null,
+      },
+    });
+  } catch (error) {
+    if (videoEncoderProbeGenerations.get(deviceSerial) !== generation) return;
+    videoEncoderProbes.set(deviceSerial, { status: "error", error: message(error, "无法读取视频编码器。") });
+  }
+  if (activeSerial() === deviceSerial) {
+    publishSettingsData();
+    runtime?.render();
+  }
+}
+
+async function refreshAutostart() {
+  try {
+    const enabled = await invoke<unknown>("plugin:autostart|is_enabled");
+    liveData = { ...liveData, autostart: enabled === true, autostartError: "" };
+  } catch (error) {
+    liveData = { ...liveData, autostart: null, autostartError: message(error, "无法读取开机自启状态。") };
+  }
+  window.__AURORA_LIVE_DATA__ = liveData;
+  runtime?.render();
+}
+
+async function toggleAutostart() {
+  if (liveData.autostart == null || liveData.autostartBusy) return;
+  const next = liveData.autostart !== true;
+  liveData = { ...liveData, autostartBusy: true };
+  runtime?.render();
+  try {
+    await invoke(next ? "plugin:autostart|enable" : "plugin:autostart|disable");
+    liveData = { ...liveData, autostart: next, autostartError: "" };
+    runtime?.toast(next ? "已开启开机自动启动。" : "已关闭开机自动启动。", "ok");
+  } catch (error) {
+    runtime?.toast(message(error, "无法修改开机自动启动；请检查系统登录项权限。"), "danger");
+  } finally {
+    liveData = { ...liveData, autostartBusy: false };
+    window.__AURORA_LIVE_DATA__ = liveData;
+    runtime?.render();
+  }
 }
 
 async function refreshDevices(announce = false) {
@@ -412,8 +616,8 @@ async function refreshApps(force = true) {
     window.__AURORA_INTERNAL__?.setApps((list ?? []).map((app) => ({
       name: app.name || app.package,
       pkg: app.package,
-      version: "—",
-      size: "—",
+      version: app.version ?? null,
+      apk_bytes: app.apk_bytes ?? null,
       system: false,
     })));
     runtime?.render();
@@ -425,12 +629,69 @@ async function refreshApps(force = true) {
   }
 }
 
+async function readAppDetails(pkg: string): Promise<void> {
+  const device = requireDevice();
+  if (!device || !pkg || appDetailsBusy.has(pkg)) return;
+  appDetailsBusy.add(pkg);
+  publishWorkspace();
+  try {
+    const details = await invoke<DeviceAppDetails>("get_device_app_details", { serial: device.serial, package: pkg });
+    if (activeSerial() !== device.serial) return;
+    const apps = (window.__AURORA_INTERNAL__?.getApps() ?? []) as AuroraApp[];
+    const app = apps.find((item) => item.pkg === pkg);
+    if (app) {
+      app.version = details.version || null;
+      app.apk_bytes = typeof details.apk_bytes === "number" ? details.apk_bytes : null;
+      app.details_error = details.notice || undefined;
+    }
+    runtime?.toast(details.notice || `已读取 ${pkg} 的版本与 APK 大小。`, details.notice ? "warn" : "ok");
+  } catch (error) {
+    const apps = (window.__AURORA_INTERNAL__?.getApps() ?? []) as AuroraApp[];
+    const app = apps.find((item) => item.pkg === pkg);
+    if (app) app.details_error = message(error, "读取应用详情失败。");
+    runtime?.toast(message(error, "读取应用详情失败。"), "danger");
+  } finally {
+    appDetailsBusy.delete(pkg);
+    publishWorkspace();
+  }
+}
+
+async function sendDeviceKey(button: HTMLButtonElement): Promise<void> {
+  const device = currentDevice();
+  const keycode = button.dataset.keycode || "";
+  if (!device || !keycode || mirrorSessionsBySerial.get(device.serial)?.phase !== "streaming") {
+    runtime?.toast("请先启动并等待镜像进程运行，再发送手机按键。", "warn");
+    return;
+  }
+  button.disabled = true;
+  try {
+    await invoke("inject_device_key", { serial: device.serial, keycode });
+  } catch (error) {
+    runtime?.toast(message(error, "手机按键发送失败。"), "danger");
+  } finally {
+    syncSessionChrome();
+  }
+}
+
+async function focusMirrorWindow(): Promise<void> {
+  const device = currentDevice();
+  if (!device) return;
+  try {
+    await invoke("focus_mirror_window", { serial: device.serial });
+    runtime?.toast("系统已接受镜像窗口聚焦请求；若未置前，请检查辅助功能或窗口权限。", "ok");
+  } catch (error) {
+    runtime?.toast(message(error, "无法聚焦镜像窗口。"), "danger");
+  }
+}
+
 function notificationIdentity(n: PhoneNotification) {
   return n.key ? `key:${n.key}` : `noid:${n.pkg}:${n.posted}:${n.title}`;
 }
 
 function syncNotificationData() {
-  liveData = { ...liveData, notifications, notificationCount: notifications.length, notifyFilter, notifyNotice, pairing };
+  let notifyKeep = false;
+  try { notifyKeep = localStorage.getItem("mirrordock.notifyKeep") === "1"; } catch { /* optional */ }
+  liveData = { ...liveData, notifications, notificationCount: notifications.length, notifyFilter, notifyNotice, pairing, notifyKeep };
   window.__AURORA_LIVE_DATA__ = liveData;
   try {
     if (localStorage.getItem("mirrordock.notifyKeep") === "1") localStorage.setItem("mirrordock.notifyLog", JSON.stringify(notifications));
@@ -588,6 +849,7 @@ function publishWorkspace() {
     apkQueue,
     apkBusy,
     appActionBusy,
+    appDetailsBusy: [...appDetailsBusy],
     appNotice,
     diagnostics,
     diagnosticsBusy,
@@ -1161,6 +1423,15 @@ function showConnectionGuide() {
   );
 }
 
+function showWiredSwitchGuide() {
+  runtime?.openConfirm(
+    "改用 USB 有线连接",
+    "1. 用支持数据传输的 USB 线连接手机与电脑，不要只使用充电线。\n2. 保持手机解锁；若弹出“允许 USB 调试”，核对电脑指纹后允许。\n3. 在手机 USB 用途中选择文件传输或 USB 调试相关模式；仅充电可能无法被 ADB 识别。\n4. 点击“重新检测”，确认设备状态为“就绪”。无线端口可能变化，切换后请重新选择 USB 设备。\nMirrorDock 不会绕过授权，也不会替手机自动切换 USB 模式。",
+    "重新检测",
+    () => { void refreshDevices(true); },
+  );
+}
+
 async function refreshSessions() {
   try {
     const sessions = await invoke<MirrorSession[] | null>("mirror_sessions");
@@ -1169,6 +1440,7 @@ async function refreshSessions() {
       if (session.serial) mirrorSessionsBySerial.set(session.serial, session);
     }
     syncSessionChrome();
+    void syncGlobalShortcuts();
     runtime?.render();
     runtime?.renderSession?.();
   } catch { /* status remains unknown rather than claiming streaming */ }
@@ -1186,6 +1458,12 @@ async function toggleMirror() {
       runtime?.toast("镜像会话已结束。");
     } else {
       const options = await sessionOptionsFor(device);
+      if (!confirmedVideoCodec(device.serial, options.video_codec)) {
+        runtime?.toast(`当前设备尚未明确列出 ${options.video_codec.toUpperCase()} 编码器，已阻止启动。请改用 H.264，或在“设置 → 镜像”重新探测。`, "warn");
+        const probe = videoEncoderProbes.get(device.serial);
+        if (!probe || probe.status === "idle" || probe.status === "error") void probeVideoEncoders(device.serial);
+        return;
+      }
       await invoke("start_mirroring", { serial: device.serial, options, recordFileName: null });
       mirrorSessionsBySerial.set(device.serial, { serial: device.serial, phase: "streaming" });
       runtime?.toast("镜像窗口已启动。");
@@ -1221,6 +1499,16 @@ async function stopAllMirrorSessions() {
   }
 }
 
+function searchPhoneFiles(device: Device, query: string, results: HTMLElement | null): void {
+  if (!query) return;
+  if (results) results.textContent = "正在搜索…";
+  void invoke<PhoneSearchResult[]>("search_phone_files", { serial: device.serial, query }).then((items) => {
+    if (!results) return;
+    if (!items.length) { results.textContent = "没有找到匹配文件。"; return; }
+    results.innerHTML = `<div class="table-wrap"><table><thead><tr><th>名称</th><th>路径</th><th>大小</th></tr></thead><tbody>${items.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td><code>${escapeHtml(item.path)}</code></td><td>${item.bytes.toLocaleString()} B</td></tr>`).join("")}</tbody></table></div>`;
+  }).catch((error) => { if (results) results.textContent = message(error, "搜索失败"); });
+}
+
 function openPhoneSearch() {
   const device = requireDevice();
   if (!device) return;
@@ -1234,14 +1522,7 @@ function openPhoneSearch() {
   input?.focus();
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const query = input?.value.trim() ?? "";
-    if (!query) return;
-    if (results) results.textContent = "正在搜索…";
-    void invoke<PhoneSearchResult[]>("search_phone_files", { serial: device.serial, query }).then((items) => {
-      if (!results) return;
-      if (!items.length) { results.textContent = "没有找到匹配文件。"; return; }
-      results.innerHTML = `<div class="table-wrap"><table><thead><tr><th>名称</th><th>路径</th><th>大小</th></tr></thead><tbody>${items.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td><code>${escapeHtml(item.path)}</code></td><td>${item.bytes.toLocaleString()} B</td></tr>`).join("")}</tbody></table></div>`;
-    }).catch((error) => { if (results) results.textContent = message(error, "搜索失败"); });
+    searchPhoneFiles(device, input?.value.trim() ?? "", results);
   });
 }
 
@@ -1383,13 +1664,159 @@ async function sessionOptionsFor(device: Device | null | undefined): Promise<Ses
   return composeOptionsWithDesktop(options, prefs?.[key] ?? null);
 }
 
-async function applyCurrentSessionOptions(serial?: string | null) {
+async function applyCurrentSessionOptions(serial?: string | null, codecChange?: { from: SessionOptions["video_codec"]; to: SessionOptions["video_codec"] }): Promise<boolean> {
   const device = serial ? devices.find((item) => item.serial === serial) ?? currentDevice() : currentDevice();
   try {
     const options = await sessionOptionsFor(device);
     const result = await invoke("update_session_options", { options, recordFileName: null, serial: device?.serial ?? null });
-    runtime?.toast(result ? "会话选项已更新；活动镜像可能按新配置重建。" : "会话选项已保存。", "ok");
-  } catch (error) { runtime?.toast(message(error, "无法应用会话选项。"), "danger"); }
+    runtime?.toast(result ? "会话选项已更新；活动镜像可能按新配置重建。" : "会话选项已保存，将在下次启动镜像时生效。", "ok");
+    return true;
+  } catch (error) {
+    if (codecChange && sessionOptions.video_codec === codecChange.to) {
+      writeSessionOptions({ ...sessionOptions, video_codec: codecChange.from });
+    }
+    runtime?.toast(message(error, "无法应用会话选项。"), "danger");
+    return false;
+  }
+}
+
+function writeSessionOptions(next: SessionOptions): boolean {
+  try {
+    localStorage.setItem("mirrordock.sessionOptions", JSON.stringify(next));
+  } catch (error) {
+    runtime?.toast(message(error, "无法保存镜像设置。"), "danger");
+    return false;
+  }
+  sessionOptions = next;
+  publishSettingsData();
+  runtime?.render();
+  return true;
+}
+
+function persistSessionOptions(next: SessionOptions, rollbackCodecFrom?: SessionOptions["video_codec"]): void {
+  if (!writeSessionOptions(next)) return;
+  const codecChange = rollbackCodecFrom && rollbackCodecFrom !== next.video_codec
+    ? { from: rollbackCodecFrom, to: next.video_codec }
+    : undefined;
+  void applyCurrentSessionOptions(undefined, codecChange);
+}
+
+function changeSessionOption(key: keyof SessionOptions, raw: string | boolean | null): void {
+  if (key === "record" && raw === true && entitlement?.edition !== "pro") {
+    runtime?.toast("视频录制是专业版功能，请先在「版本与授权」中激活。", "warn");
+    return;
+  }
+  if (key === "video_codec") {
+    if (raw !== "h264" && raw !== "h265" && raw !== "av1") return;
+    const device = currentDevice();
+    if (!device || !confirmedVideoCodec(device.serial, raw)) {
+      runtime?.toast("只有当前设备的 scrcpy 编码器列表明确支持该项时才能选择；未知和未列出均不会开放。", "warn");
+      return;
+    }
+  }
+  const previousCodec = sessionOptions.video_codec;
+  let value: SessionOptions[keyof SessionOptions] = raw as SessionOptions[keyof SessionOptions];
+  if (key === "rotation" || key === "max_fps") value = raw === "" || raw === null ? null : Number(raw);
+  if (key === "shortcut_mod") value = raw || null;
+  const next = { ...sessionOptions, [key]: value } as SessionOptions;
+  if (key === "camera_source" && value === true) next.desktop_mode = false;
+  persistSessionOptions(next, key === "video_codec" ? previousCodec : undefined);
+}
+
+async function loadLogDir(): Promise<void> {
+  try {
+    logDir = await invoke<string>("get_log_dir");
+    logDirError = "";
+  } catch (error) {
+    logDirError = message(error, "暂时无法读取日志目录。");
+  }
+  publishSettingsData();
+  if (runtime?.state.view === "settings" && runtime.state.settingsTab === "logs") runtime.render();
+}
+
+async function syncGlobalShortcuts(): Promise<void> {
+  const active = [...mirrorSessionsBySerial.values()].some((session) => session.phase === "connecting" || session.phase === "streaming");
+  const signature = active ? ["screenshot", "record", "rotate"].map((key) => globalShortcuts[key as keyof GlobalShortcutSettings]).join("|") : "";
+  if (signature === shortcutSignature) return;
+  shortcutSignature = signature;
+  try {
+    await unregisterAllGlobalShortcuts();
+    if (!active) return;
+    await registerGlobalShortcut(globalShortcuts.screenshot, (event) => {
+      if (event.state === "Pressed") void screenshot();
+    });
+    await registerGlobalShortcut(globalShortcuts.record, (event) => {
+      if (event.state === "Pressed") void toggleRecord();
+    });
+    await registerGlobalShortcut(globalShortcuts.rotate, (event) => {
+      if (event.state !== "Pressed") return;
+      const current = readOptions();
+      const next = { ...current, rotation: (current.rotation + 90) % 360 };
+      persistSessionOptions(next);
+    });
+  } catch (error) {
+    shortcutSignature = "";
+    runtime?.toast(message(error, "全局快捷键注册失败，请检查组合键是否被占用。"), "warn");
+  }
+}
+
+function persistGlobalShortcuts(next: GlobalShortcutSettings): boolean {
+  try {
+    localStorage.setItem("mirrordock.shortcuts", JSON.stringify(next));
+  } catch (error) {
+    runtime?.toast(message(error, "无法保存快捷键。"), "danger");
+    return false;
+  }
+  globalShortcuts = next;
+  shortcutSignature = "";
+  publishSettingsData();
+  void syncGlobalShortcuts();
+  return true;
+}
+
+function showPrivacyPermissionGuide(): void {
+  toolDialog("手机权限设置指南", `<div class="stack">
+<div class="alert info">以下开关位于 Android 系统设置，MirrorDock 无法自行授予，也不会把未确认的权限显示为已开启。</div>
+<section><h3>通知使用权</h3><p class="small muted">打开手机「设置 → 应用 → 特殊应用权限 → 通知使用权」，找到并启用 MirrorDock 伴侣。不同品牌的菜单名称可能略有差异。</p></section>
+<section><h3>无障碍服务</h3><p class="small muted">需要远程界面操作时，打开「设置 → 无障碍 → 已下载的应用 / 服务」，启用 MirrorDock 伴侣相关服务，并阅读系统提示。</p></section>
+<section><h3>撤销 USB 调试授权</h3><p class="small muted">「撤销本机授权」只清理当前电脑的 ADB 授权记录，不能远程关闭手机上的通知、无障碍或无线调试开关。</p></section>
+</div>`);
+}
+
+async function revokeLocalDebugAccess(): Promise<void> {
+  const device = requireDevice();
+  if (!device) return;
+  try {
+    const result = await invoke<{ adb_restarted?: boolean; remaining_devices?: number }>("revoke_device_access", { serial: device.serial });
+    runtime?.toast(`已撤销 ${device.label || device.serial} 在本机的 ADB 授权记录。${result.adb_restarted ? "ADB 服务已重启，请在手机上重新确认授权。" : "请重新连接并在手机上确认授权。"}`, "ok");
+    await refreshDevices(false);
+  } catch (error) {
+    runtime?.toast(message(error, "撤销 USB 调试授权失败。"), "danger");
+  }
+}
+
+async function setDeviceControl(kind: string, input: HTMLInputElement): Promise<void> {
+  const device = requireDevice();
+  if (!device || (kind !== "brightness" && kind !== "volume")) return;
+  const value = Number(input.value);
+  try {
+    await invoke(`set_device_${kind}`, { serial: device.serial, value });
+    const output = input.parentElement?.querySelector("b");
+    if (output) output.textContent = kind === "brightness" ? `${Math.round(value / 255 * 100)}%` : `${value} / 15`;
+    await refreshDeviceSnapshot(device.serial);
+  } catch (error) {
+    runtime?.toast(message(error, kind === "brightness" ? "亮度设置失败。" : "音量设置失败。"), "danger");
+    await refreshDeviceSnapshot(device.serial);
+  }
+}
+
+function filterHelp(query: string): void {
+  const normalized = query.trim().toLowerCase();
+  document.querySelectorAll<HTMLElement>(".page details").forEach((item) => {
+    item.hidden = Boolean(normalized) && !item.textContent?.toLowerCase().includes(normalized);
+  });
+  const clear = document.querySelector<HTMLElement>('[data-action="clear-help-search"]');
+  if (clear) clear.hidden = !normalized;
 }
 
 async function revealLogDirectory(includeFile: boolean) {
@@ -1413,12 +1840,29 @@ function installActionBridge() {
   document.addEventListener("click", (event) => {
     if (!live) return;
     const target = event.target as Element | null;
+    const optionToggle = target?.closest<HTMLButtonElement>("[data-option-toggle]");
+    if (optionToggle?.dataset.optionToggle) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const key = optionToggle.dataset.optionToggle as keyof SessionOptions;
+      changeSessionOption(key, !sessionOptions[key]);
+      return;
+    }
     const act = target?.closest<HTMLElement>("[data-action]");
     if (!act) return;
     const action = act.dataset.action;
     if (!action) return;
     // Navigation, theme, dialogs, filters and review export stay in the prototype.
-    const native = new Set(["theme", "toggle-appearance", "command", "collapse-sidebar", "open-session", "close-session", "keymap", "multi", "presentation", "view-review", "tray-preview", "export-coverage", "coverage-gaps", "clear-file-filter", "export-review", "plan-implementation", "clear-desktop-app", "shortcut-validate"]);
+    const native = new Set(["theme", "toggle-appearance", "command", "settings-search", "collapse-sidebar", "open-session", "close-session", "keymap", "multi", "presentation", "view-review", "tray-preview", "export-coverage", "coverage-gaps", "clear-file-filter", "export-review", "plan-implementation", "clear-desktop-app", "shortcut-validate"]);
+    if (action === "open-session" && !isMirrorActive(activeSerial())) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const dialog = document.getElementById("session-dialog") as HTMLDialogElement | null;
+      if (dialog?.open) dialog.close();
+      runtime?.nav("home");
+      runtime?.toast("当前没有活动镜像；请先在设备详情中启动镜像。", "info");
+      return;
+    }
     if (native.has(action)) return;
     if (action === "select-device") {
       event.preventDefault(); event.stopImmediatePropagation();
@@ -1444,9 +1888,19 @@ function installActionBridge() {
     }
     if (action === "refresh-devices" || action === "discover") { void refreshDevices(true); return; }
     if (action === "refresh-apps") { void refreshApps(); return; }
+    if (action === "app-details") { void readAppDetails(act.dataset.pkg || ""); return; }
+    if (action === "probe-video-encoders") {
+      const target = activeSerial();
+      if (target) void probeVideoEncoders(target, true);
+      return;
+    }
+    if (action === "device-key") { void sendDeviceKey(act as unknown as HTMLButtonElement); return; }
+    if (action === "focus-window") { void focusMirrorWindow(); return; }
     if (action === "refresh-info" || action === "analyze-storage") {
-      if (serial) void refreshDeviceSnapshot(serial);
-      else runtime?.toast("请先连接已授权设备。", "warn");
+      if (activeSerial()) {
+        void refreshDeviceSnapshot(activeSerial());
+        void refreshDeviceSupport(activeSerial());
+      } else runtime?.toast("请先连接已授权设备。", "warn");
       return;
     }
     if (action === "keymap" || action === "keymap-demo") {
@@ -1471,7 +1925,8 @@ function installActionBridge() {
       if (payload) void copyText(payload).then(() => runtime?.toast("配对信息已复制。")).catch((error) => runtime?.toast(message(error, "复制失败。"), "danger"));
       return;
     }
-    if (action === "connection-guide" || action === "guide" || action === "open-developer" || action === "usb-alt") { showConnectionGuide(); return; }
+    if (action === "usb-alt") { showWiredSwitchGuide(); return; }
+    if (action === "connection-guide" || action === "guide" || action === "open-developer") { showConnectionGuide(); return; }
     if (action === "connection-diagnostic") { void previewDiagnostics(); return; }
     if (action === "copy-code") { void copyNotificationCode(act.dataset.code || ""); return; }
     if (action === "send-reply") { void replyNotification(act.dataset.key || "", act.closest(".notification")?.querySelector<HTMLInputElement>("[data-reply-input]") ?? null); return; }
@@ -1543,9 +1998,34 @@ function installActionBridge() {
     }
     if (action === "toggle-hide-dock") { void updateAppSettings({ hide_dock_icon: !appSettings?.hide_dock_icon }); return; }
     if (action === "toggle-auto-reconnect") { void updateAppSettings({ auto_reconnect: !appSettings?.auto_reconnect }); return; }
+    if (action === "toggle-autostart") { void toggleAutostart(); return; }
     if (action === "choose-recording-dir") { void chooseRecordingDirectory(); return; }
     if (action === "reset-recording-dir") { void updateAppSettings({ recording_dir: null }); return; }
     if (action === "apply-session-options" || action === "save-desktop-pref") { void applyCurrentSessionOptions(); return; }
+    if (action === "reset-session-options") {
+      persistSessionOptions({ ...defaultOptions });
+      runtime?.toast("镜像选项已恢复默认；设备级桌面模式配置保持不变。", "ok");
+      return;
+    }
+    if (action === "reset-shortcuts") {
+      if (persistGlobalShortcuts({ ...defaultGlobalShortcuts })) runtime?.render();
+      return;
+    }
+    if (action === "revoke-debug") {
+      const target = requireDevice();
+      if (target) runtime?.openConfirm(`撤销 ${target.label || target.serial} 的本机 USB 调试授权？`, "这会清除该设备在当前电脑上的 ADB 授权记录，不会撤销手机端其他权限。下次连接需要在手机上重新允许调试。", "撤销本机授权", () => { void revokeLocalDebugAccess(); }, true);
+      return;
+    }
+    if (action === "accessibility-guide") { showPrivacyPermissionGuide(); return; }
+    if (action === "clear-help-search") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const input = document.querySelector<HTMLInputElement>("#help-search");
+      if (input) input.value = "";
+      filterHelp("");
+      input?.focus();
+      return;
+    }
     if (action === "notification-settings" || action === "grant-notifications" || action === "read-all-notifications" || action === "keyboard-settings") { showNotificationGuide(); return; }
     if (action === "open-phone") { void launchNotificationApp(act.dataset.pkg || ""); return; }
     if (action === "refresh-files") { void refreshDeviceFiles(true); return; }
@@ -1565,7 +2045,8 @@ function installActionBridge() {
     }
     if (action === "feature-status") { showFeatureStatus(act.dataset.feature || ""); return; }
     if (action === "reveal-output") { void revealOutput(act.dataset.output === "shot" ? "shot" : "record"); return; }
-    if (action === "open-log-dir" || action === "open-log-file" || action === "refresh-log-dir") { void revealLogDirectory(action === "open-log-file"); return; }
+    if (action === "open-log-dir" || action === "open-log-file") { void revealLogDirectory(action === "open-log-file"); return; }
+    if (action === "refresh-log-dir") { void loadLogDir(); return; }
     if (action === "load-more-apps") {
       const current = Number(runtime?.state.appLimit ?? 30);
       if (runtime) runtime.state.appLimit = current + 50;
@@ -1591,19 +2072,102 @@ function installActionBridge() {
     if (!live) return;
     const target = event.target as Element | null;
     const nav = target?.closest<HTMLElement>("[data-nav]");
-    if (nav?.dataset.nav === "apps" && requireDevice()) {
+    if (nav?.dataset.nav === "apps" && currentDevice()?.state === "ready") {
       window.setTimeout(() => { void refreshApps(false); }, 0);
     }
   }, true);
 
   document.addEventListener("change", (event) => {
     if (!live) return;
-    const select = event.target as HTMLSelectElement;
-    if (select.id === "scenario") {
+    const control = event.target as HTMLInputElement;
+    if (control.id === "scenario") {
       event.stopImmediatePropagation();
-      select.value = String(runtime?.state.scenario ?? "no-device");
+      control.value = String(runtime?.state.scenario ?? "no-device");
       void refreshDevices(true);
+      return;
     }
+    if (control.matches("[data-device-target]")) {
+      event.stopImmediatePropagation();
+      const next = control.value;
+      if (devices.some((device) => device.serial === next)) {
+        rememberSerial(next);
+        updateDeviceChrome(lastCheck);
+        runtime?.render();
+        void refreshDeviceSnapshot(next);
+      } else {
+        runtime?.toast("该设备已不在当前 ADB 列表中，请重新检查连接。", "warn");
+        runtime?.render();
+      }
+      return;
+    }
+    if (control.matches("[data-app-sort]")) {
+      event.stopImmediatePropagation();
+      runtime?.state && (runtime.state.appSort = control.value);
+      runtime?.render();
+      return;
+    }
+    const optionSelect = control.closest<HTMLSelectElement>("[data-option-select]");
+    if (optionSelect?.dataset.optionSelect) {
+      event.stopImmediatePropagation();
+      const key = optionSelect.dataset.optionSelect as keyof SessionOptions;
+      changeSessionOption(key, key === "camera_source" ? optionSelect.value === "true" : optionSelect.value);
+      return;
+    }
+    if (control.matches("[data-slider]")) {
+      event.stopImmediatePropagation();
+      void setDeviceControl(control.dataset.slider || "", control);
+      return;
+    }
+    if (control.matches("[data-shortcut]")) {
+      event.stopImmediatePropagation();
+      const action = control.dataset.shortcut as keyof GlobalShortcutSettings;
+      const combo = control.value.trim();
+      const validation = document.querySelector<HTMLElement>("#shortcut-validation");
+      if (!isValidShortcut(combo)) {
+        if (validation) { validation.className = "alert danger"; validation.textContent = "组合无效：至少需要一个修饰键和一个普通键，例如 CommandOrControl+Alt+S。"; }
+        runtime?.toast("快捷键格式无效，未保存。", "warn");
+        return;
+      }
+      const next = { ...globalShortcuts, [action]: combo };
+      if (persistGlobalShortcuts(next)) {
+        if (validation) { validation.className = "alert info"; validation.textContent = "快捷键已保存；活动会话会重新注册，新组合立即生效。"; }
+        runtime?.toast("全局快捷键已保存。", "ok");
+      }
+    }
+  }, true);
+
+  document.addEventListener("input", (event) => {
+    if (!live) return;
+    const input = event.target as HTMLInputElement;
+    if (input.id === "help-search") filterHelp(input.value);
+    if (input.matches("[data-shortcut]")) {
+      const validation = document.querySelector<HTMLElement>("#shortcut-validation");
+      if (validation) {
+        validation.className = `alert ${isValidShortcut(input.value) ? "info" : "warning"}`;
+        validation.textContent = isValidShortcut(input.value) ? "格式有效；失焦或按 Enter 保存。" : "组合需至少包含一个修饰键和一个普通键。";
+      }
+    }
+  }, true);
+
+  document.addEventListener("keydown", (event) => {
+    if (!live) return;
+    const input = event.target as HTMLInputElement;
+    if (event.key === "Enter" && input.matches("[data-shortcut]")) {
+      event.preventDefault();
+      input.blur();
+    }
+  }, true);
+
+  document.addEventListener("submit", (event) => {
+    if (!live) return;
+    const form = event.target as HTMLFormElement;
+    if (form.id !== "phone-search-inline-form") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const input = form.querySelector<HTMLInputElement>("#phone-search-inline-query");
+    const results = form.querySelector<HTMLElement>("#phone-search-inline-results");
+    const device = requireDevice();
+    if (device) searchPhoneFiles(device, input?.value.trim() ?? "", results);
   }, true);
 
   document.addEventListener("drop", (event) => {
@@ -1629,6 +2193,43 @@ async function registerNativeFileDrop() {
   } catch {
     // The file picker remains available when the platform webview has no drag event.
   }
+}
+
+function installLocaleBridge() {
+  let locale = readLocale();
+  window.__AURORA_LOCALE__ = locale;
+  writeLocale(locale);
+  applyLocale(document.body, locale);
+
+  let scheduled = false;
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      applyLocale(document.body, locale);
+    });
+  };
+  const observer = new MutationObserver(schedule);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["aria-label", "title", "placeholder", "alt"],
+  });
+
+  document.addEventListener("change", (event) => {
+    const select = (event.target as HTMLElement | null)?.closest<HTMLSelectElement>("[data-locale-select]");
+    if (!select) return;
+    const next: Locale = select.value === "en" ? "en" : "zh";
+    if (next === locale) return;
+    locale = next;
+    window.__AURORA_LOCALE__ = next;
+    writeLocale(next);
+    applyLocale(document.body, next);
+    schedule();
+  });
 }
 
 function exposeTestApi() {
@@ -1680,9 +2281,10 @@ async function boot() {
       const target = targetSerial || activeSerial();
       return Boolean(target && recordingsBySerial.get(target)?.active);
     },
-    applySessionOptions: applyCurrentSessionOptions,
+    applySessionOptions: async (targetSerial?: string | null) => { await applyCurrentSessionOptions(targetSerial); },
   });
   installActionBridge();
+  installLocaleBridge();
   void registerNativeFileDrop();
   restoreNotifications();
   syncNotificationData();
@@ -1691,6 +2293,8 @@ async function boot() {
   void refreshWirelessDevices();
   void refreshPairedCompanions();
   void refreshAppSettingsAndEntitlement();
+  void refreshAutostart();
+  void loadLogDir();
   void listen<PhoneNotification>("companion-notification", (event) => {
     const item = event.payload;
     if (!item || typeof item.pkg !== "string") return;
@@ -1711,6 +2315,28 @@ async function boot() {
   void refreshSessions();
   await refreshRecording();
   runtime.render();
+  startDevicePolling();
 }
 
 void boot();
+
+function startDevicePolling(): void {
+  stopDevicePolling();
+  if (designMode) return;
+  devicePollTimer = window.setInterval(() => {
+    if (document.visibilityState === "hidden") return;
+    void refreshDevices(false);
+  }, 5000);
+}
+
+function stopDevicePolling(): void {
+  if (devicePollTimer !== null) {
+    window.clearInterval(devicePollTimer);
+    devicePollTimer = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") startDevicePolling();
+  else stopDevicePolling();
+});

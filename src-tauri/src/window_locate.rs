@@ -115,6 +115,12 @@ pub fn move_window_to(pid: u32, x: f64, y: f64) -> Result<(), String> {
     imp::move_window_to(pid, x, y)
 }
 
+/// 将指定进程的第一个可见窗口置前。macOS 需要辅助功能权限；Linux 仅在
+/// X11/xdotool 可控制的窗口上可靠；Windows 使用 SetForegroundWindow。
+pub fn focus_window(pid: u32) -> Result<(), String> {
+    imp::focus_window(pid)
+}
+
 /// 从窗口列表里筛出「拥有者是运行中镜像进程」的窗口。
 ///
 /// `pids` 是当前持有镜像进程的会话 PID 集合。纯函数，便于单测。
@@ -198,10 +204,7 @@ mod imp {
     /// `*const c_void` 的未定型字典读取，绕开 `CFDictionary<CFString, _>` 上
     /// `ToVoid`/`ConcreteCFType` 未实现的问题。返回 `CFType` 而非裸指针，规避
     /// 跨函数返回原始指针的生命周期隐患。
-    fn dict_value(
-        dict: &CFDictionary<*const c_void, *const c_void>,
-        name: &str,
-    ) -> Option<CFType> {
+    fn dict_value(dict: &CFDictionary<*const c_void, *const c_void>, name: &str) -> Option<CFType> {
         let key = CFString::new(name);
         let key_ptr = key.as_concrete_TypeRef() as *const c_void;
         // SAFETY: 只读字典；键指针在调用期间保持有效（CFString 未释放）。
@@ -230,11 +233,10 @@ mod imp {
             .map(|s| s.to_string())
     }
 
-    fn bool_value(
-        dict: &CFDictionary<*const c_void, *const c_void>,
-        name: &str,
-    ) -> Option<bool> {
-        dict_value(dict, name)?.downcast::<CFBoolean>().map(|b| b.into())
+    fn bool_value(dict: &CFDictionary<*const c_void, *const c_void>, name: &str) -> Option<bool> {
+        dict_value(dict, name)?
+            .downcast::<CFBoolean>()
+            .map(|b| b.into())
     }
 
     fn bounds(dict: &CFDictionary<*const c_void, *const c_void>) -> Option<Rect> {
@@ -260,9 +262,10 @@ mod imp {
 
     pub(super) fn list_all_windows() -> Vec<OsWindow> {
         // 只枚举屏上窗口，排除桌面图标/系统层。
-        let Some(array) =
-            copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0)
-        else {
+        let Some(array) = copy_window_info(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            0,
+        ) else {
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -299,6 +302,30 @@ mod imp {
         }
         out
     }
+
+    pub(super) fn focus_window(pid: u32) -> Result<(), String> {
+        use std::process::Command;
+
+        // pid 是 u32，插入 AppleScript 不存在脚本注入面。AXRaise 需要辅助功能授权。
+        let script = format!(
+            "tell application \"System Events\"\n\
+             set targetProcess to first process whose unix id is {pid}\n\
+             set frontmost of targetProcess to true\n\
+             perform action \"AXRaise\" of first window of targetProcess\n\
+             end tell"
+        );
+        let output = Command::new("osascript")
+            .args(["-e", script.as_str()])
+            .output()
+            .map_err(|_| "无法启动 osascript；请检查 macOS 系统环境。".to_owned())?;
+        if !output.status.success() {
+            return Err(
+                "macOS 未能聚焦镜像窗口。请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 MirrorDock，并确认窗口未关闭。"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -307,8 +334,8 @@ mod imp {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-        IsWindowVisible, SetWindowPos, HWND_TOP, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_NOZORDER,
+        IsWindowVisible, SetForegroundWindow, SetWindowPos, HWND_TOP, SM_CXSCREEN, SM_CYSCREEN,
+        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     };
 
     /// `EnumWindows` 收集到的一个窗口（Win32 原始数据，`hwnd` 以 isize 存放便于
@@ -419,6 +446,23 @@ mod imp {
         }
         Ok(())
     }
+
+    pub(super) fn focus_window(pid: u32) -> Result<(), String> {
+        let target = enumerate()
+            .into_iter()
+            .find(|raw| raw.pid == pid)
+            .ok_or_else(|| "未找到该进程的可见窗口（可能已退出或最小化）。".to_owned())?;
+        // SAFETY: 枚举得到的 HWND 在调用期间属于当前桌面窗口；SetForegroundWindow
+        // 只改变前台窗口，不读写进程内存。
+        let ok = unsafe { SetForegroundWindow(target.hwnd as HWND) };
+        if ok == 0 {
+            return Err(
+                "Windows 拒绝了前台窗口请求（SetForegroundWindow 失败）；请手动点击 scrcpy 窗口。"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -458,12 +502,7 @@ mod imp {
                 _ => {}
             }
         }
-        Some(Rect::new(
-            x? as f64,
-            y? as f64,
-            w? as f64,
-            h? as f64,
-        ))
+        Some(Rect::new(x? as f64, y? as f64, w? as f64, h? as f64))
     }
 
     /// 解析 `xdotool getdisplaygeometry` 输出（`"1920 1080"`）。纯函数，便于单测。
@@ -539,6 +578,21 @@ mod imp {
         Ok(())
     }
 
+    pub(super) fn focus_window(pid: u32) -> Result<(), String> {
+        let target = list_all_windows()
+            .into_iter()
+            .find(|w| w.owner_pid == pid)
+            .ok_or_else(|| "未找到该进程的可见窗口（可能已退出，或未安装 xdotool）。".to_owned())?;
+        let activated = xdotool(&["windowactivate", "--sync", &target.window_id.to_string()]);
+        if activated.is_none() {
+            return Err(
+                "xdotool windowactivate 失败；请确认 X11 会话、窗口管理器和 xdotool，Wayland 下无法保证聚焦。"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -574,6 +628,13 @@ mod imp {
             assert!(parse_display_geometry("").is_none());
             assert!(parse_display_geometry("1920").is_none());
         }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+mod imp {
+    pub(super) fn focus_window(_pid: u32) -> Result<(), String> {
+        Err("当前操作系统不支持镜像窗口聚焦。".to_owned())
     }
 }
 
@@ -668,7 +729,10 @@ mod tests {
     #[test]
     fn map_local_to_device_degenerate_src_returns_zero() {
         let src = Rect::new(0.0, 0.0, 0.0, 0.0);
-        assert_eq!(map_local_to_device(10.0, 10.0, src, 1080.0, 2400.0), (0.0, 0.0));
+        assert_eq!(
+            map_local_to_device(10.0, 10.0, src, 1080.0, 2400.0),
+            (0.0, 0.0)
+        );
     }
 
     /// 真实 macOS 枚举（CI 的 Linux 上被 `cfg` 跳过）：验证 unsafe CF 代码

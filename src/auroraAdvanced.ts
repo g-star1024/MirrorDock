@@ -2,6 +2,7 @@ import { createAutomationFeature } from "./auroraAutomation";
 import { createDesktopFeature } from "./auroraDesktop";
 import { createFilesFeature } from "./auroraFiles";
 import { createPresentationFeature } from "./auroraPresentation";
+import { createKeymapFeature } from "./auroraKeymap";
 import { errorText, type AdvancedFeature, type AdvancedHost } from "./auroraAdvancedShared";
 
 export function installAdvancedFeatures(host: AdvancedHost): void {
@@ -18,6 +19,7 @@ export function installAdvancedFeatures(host: AdvancedHost): void {
     createFilesFeature(host, rerender),
     createPresentationFeature(host, rerender),
     createAutomationFeature(host, rerender),
+    createKeymapFeature(host, rerender),
     createDesktopFeature(host, rerender),
   ];
 

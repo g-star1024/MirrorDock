@@ -119,7 +119,11 @@ mod imp {
         if !ok {
             return None;
         }
-        Some(unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy().into_owned())
+        Some(
+            unsafe { CStr::from_ptr(buffer.as_ptr()) }
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
 
     /// 输入源的「身份串」：优先 InputSourceID，读不到再退 BundleID。
@@ -405,14 +409,20 @@ mod tests {
             true
         ));
         // 已经是 ABC → 不动用户的选择。
-        assert!(!should_attempt_switch(Some("com.apple.keylayout.ABC"), false));
+        assert!(!should_attempt_switch(
+            Some("com.apple.keylayout.ABC"),
+            false
+        ));
         // X10-41 真机定案：系统拼音等输入法模式同样组字吞键 → 也要切到 ABC。
         assert!(should_attempt_switch(
             Some("com.apple.inputmethod.SCIM.ITABC"),
             false
         ));
         // 其它布局（如 Dvorak）也统一切到 ABC，保证镜像输入可用。
-        assert!(should_attempt_switch(Some("com.apple.keylayout.Dvorak"), false));
+        assert!(should_attempt_switch(
+            Some("com.apple.keylayout.Dvorak"),
+            false
+        ));
         // 读不到当前输入源 → 宁可不动。
         assert!(!should_attempt_switch(None, false));
     }
@@ -436,7 +446,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn current_bundle_id_smoke_test_via_real_ffi() {
-        let bundle = current_bundle_id().expect("TIS should always report the current keyboard input source");
+        let bundle = current_bundle_id()
+            .expect("TIS should always report the current keyboard input source");
         assert!(!bundle.is_empty());
         // 合法 bundle id 至少包含一个点（com.apple.* / com.tencent.* 等）。
         assert!(bundle.contains('.'), "unexpected bundle id: {bundle}");

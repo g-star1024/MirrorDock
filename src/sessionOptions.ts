@@ -1,5 +1,8 @@
+export type VideoCodec = "h264" | "h265" | "av1";
+
 export type SessionOptions = {
   quality: "smooth" | "balanced" | "sharp";
+  video_codec: VideoCodec;
   fullscreen: boolean;
   always_on_top: boolean;
   rotation: number;
@@ -33,6 +36,7 @@ export function composeOptionsWithDesktop(options: SessionOptions, pref: Desktop
 
 export const defaultOptions: SessionOptions = {
   quality: "balanced",
+  video_codec: "h264",
   fullscreen: false,
   always_on_top: false,
   rotation: 0,
@@ -58,6 +62,7 @@ export function readOptions(): SessionOptions {
     if (value && ["smooth", "balanced", "sharp"].includes(value.quality) && [0, 90, 180, 270].includes(value.rotation) && typeof value.fullscreen === "boolean" && typeof value.always_on_top === "boolean") {
       return {
         quality: value.quality,
+        video_codec: ["h264", "h265", "av1"].includes(value.video_codec) ? value.video_codec : "h264",
         rotation: value.rotation,
         fullscreen: value.fullscreen,
         always_on_top: value.always_on_top,

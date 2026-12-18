@@ -1,7 +1,7 @@
 {
   "name": "mirrordock",
   "private": true,
-  "version": "0.4.71",
+  "version": "0.4.72-beta",
   "type": "module",
   "scripts": {
     "dev": "vite",

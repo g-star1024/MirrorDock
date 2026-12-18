@@ -434,6 +434,7 @@ describe("readOptions", () => {
     );
     expect(readOptions()).toEqual({
       quality: "sharp",
+      video_codec: "h264",
       rotation: 90,
       fullscreen: true,
       always_on_top: false,
@@ -457,9 +458,10 @@ describe("readOptions", () => {
     // 修饰键只允许白名单值：被篡改或过期的值回落到 scrcpy 默认（null）。
     localStorage.setItem(
       "mirrordock.sessionOptions",
-      JSON.stringify({ quality: "balanced", rotation: 0, fullscreen: false, always_on_top: false, shortcut_mod: "--video-codec=h265", show_touches: true, read_only: true }),
+      JSON.stringify({ quality: "balanced", video_codec: "vp9", rotation: 0, fullscreen: false, always_on_top: false, shortcut_mod: "--video-codec=h265", show_touches: true, read_only: true }),
     );
     const options = readOptions();
+    expect(options.video_codec).toBe("h264");
     expect(options.shortcut_mod).toBeNull();
     expect(options.show_touches).toBe(true);
     expect(options.read_only).toBe(true);
@@ -503,6 +505,7 @@ describe("readDesktopPrefs", () => {
 describe("composeOptionsWithDesktop", () => {
   const global = {
     quality: "balanced" as const,
+    video_codec: "h264" as const,
     rotation: 0,
     fullscreen: false,
     always_on_top: false,

@@ -129,7 +129,9 @@ impl PairingState {
 
     fn push_event(&self, text: impl Into<String>) {
         let mut inner = self.inner.lock().unwrap();
-        inner.events.push(format!("{} {}", hhmmss_now(), text.into()));
+        inner
+            .events
+            .push(format!("{} {}", hhmmss_now(), text.into()));
         if inner.events.len() > EVENT_LIMIT {
             let excess = inner.events.len() - EVENT_LIMIT;
             inner.events.drain(0..excess);
@@ -213,12 +215,14 @@ impl PairingIdentity {
         let key_path = dir.join("identity.key");
         let cert_path = dir.join("identity.der");
         let fp_path = dir.join("identity.fp");
-        if let (Ok(key_der), Ok(cert_der), Ok(fp)) =
-            (std::fs::read(&key_path), std::fs::read(&cert_path), std::fs::read(&fp_path))
-        {
+        if let (Ok(key_der), Ok(cert_der), Ok(fp)) = (
+            std::fs::read(&key_path),
+            std::fs::read(&cert_path),
+            std::fs::read(&fp_path),
+        ) {
             let fingerprint = String::from_utf8_lossy(&fp).trim().to_string();
-            let valid = fingerprint.len() == 64
-                && fingerprint.chars().all(|c| c.is_ascii_hexdigit());
+            let valid =
+                fingerprint.len() == 64 && fingerprint.chars().all(|c| c.is_ascii_hexdigit());
             if valid {
                 return Ok((
                     Self {
@@ -233,8 +237,10 @@ impl PairingIdentity {
         let identity = Self::generate()?;
         std::fs::create_dir_all(dir).map_err(|e| format!("创建身份目录失败：{e}"))?;
         std::fs::write(&key_path, &identity.key_der).map_err(|e| format!("写身份密钥失败：{e}"))?;
-        std::fs::write(&cert_path, &identity.cert_der).map_err(|e| format!("写身份证书失败：{e}"))?;
-        std::fs::write(&fp_path, &identity.fingerprint).map_err(|e| format!("写身份指纹失败：{e}"))?;
+        std::fs::write(&cert_path, &identity.cert_der)
+            .map_err(|e| format!("写身份证书失败：{e}"))?;
+        std::fs::write(&fp_path, &identity.fingerprint)
+            .map_err(|e| format!("写身份指纹失败：{e}"))?;
         restrict_owner_only(&key_path);
         Ok((identity, true))
     }
@@ -317,7 +323,10 @@ impl PairedStore {
     /// 按 pairing_id 插入或更新（last_seen 刷新），返回更新后的全表。
     pub fn upsert(&self, device: PairedCompanion) -> Result<Vec<PairedCompanion>, String> {
         let mut devices = self.load();
-        match devices.iter_mut().find(|d| d.pairing_id == device.pairing_id) {
+        match devices
+            .iter_mut()
+            .find(|d| d.pairing_id == device.pairing_id)
+        {
             Some(existing) => {
                 existing.model = device.model;
                 existing.pubkey_hex = device.pubkey_hex;
@@ -436,18 +445,19 @@ pub fn begin_pairing(
     let hosts = local_ipv4_candidates();
 
     // 同步 std 监听（快速、可在命令线程做），运行时再转 tokio。
-    let std_listener =
-        std::net::TcpListener::bind("0.0.0.0:0").map_err(|e| crate::AppError {
-            code: "pairing_bind_failed",
-            message: format!("配对端口监听失败：{e}"),
-            recovery: "检查系统防火墙后重试。".into(),
-        })?;
-    let port = std_listener.local_addr().map_err(|e| crate::AppError {
+    let std_listener = std::net::TcpListener::bind("0.0.0.0:0").map_err(|e| crate::AppError {
         code: "pairing_bind_failed",
-        message: format!("读取端口失败：{e}"),
-        recovery: "重试一次。".into(),
-    })?
-    .port();
+        message: format!("配对端口监听失败：{e}"),
+        recovery: "检查系统防火墙后重试。".into(),
+    })?;
+    let port = std_listener
+        .local_addr()
+        .map_err(|e| crate::AppError {
+            code: "pairing_bind_failed",
+            message: format!("读取端口失败：{e}"),
+            recovery: "重试一次。".into(),
+        })?
+        .port();
 
     let offer = PairingOffer {
         version: 2,
@@ -514,20 +524,21 @@ pub fn begin_resident(
         state.push_event("已生成新的桌面配对身份（首次使用或原身份损坏）");
     }
 
-    let std_listener =
-        std::net::TcpListener::bind(("0.0.0.0", RESIDENT_DEFAULT_PORT))
-            .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
-            .map_err(|e| crate::AppError {
-                code: "pairing_bind_failed",
-                message: format!("常驻通道监听失败：{e}"),
-                recovery: "检查系统防火墙后重试。".into(),
-            })?;
-    let port = std_listener.local_addr().map_err(|e| crate::AppError {
-        code: "pairing_bind_failed",
-        message: format!("读取端口失败：{e}"),
-        recovery: "重试一次。".into(),
-    })?
-    .port();
+    let std_listener = std::net::TcpListener::bind(("0.0.0.0", RESIDENT_DEFAULT_PORT))
+        .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
+        .map_err(|e| crate::AppError {
+            code: "pairing_bind_failed",
+            message: format!("常驻通道监听失败：{e}"),
+            recovery: "检查系统防火墙后重试。".into(),
+        })?;
+    let port = std_listener
+        .local_addr()
+        .map_err(|e| crate::AppError {
+            code: "pairing_bind_failed",
+            message: format!("读取端口失败：{e}"),
+            recovery: "重试一次。".into(),
+        })?
+        .port();
     let used_fallback = port != RESIDENT_DEFAULT_PORT;
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -560,7 +571,16 @@ pub fn begin_resident(
                 return;
             }
         };
-        run_accept_loop(listener, identity, String::new(), store, shared, shutdown_rx, true).await;
+        run_accept_loop(
+            listener,
+            identity,
+            String::new(),
+            store,
+            shared,
+            shutdown_rx,
+            true,
+        )
+        .await;
     });
     drop(handle);
 
@@ -711,7 +731,12 @@ async fn serve_session(
     let mut stream = BufReader::new(tls);
 
     // 第一行："MDP2 <token>"（首配，扫码）或 "MDP2 RECONNECT <pairing_id>"（互信重连）。
-    let hello = match read_line_bounded(&mut stream, std::time::Duration::from_secs(10), MAX_LINE_BYTES).await
+    let hello = match read_line_bounded(
+        &mut stream,
+        std::time::Duration::from_secs(10),
+        MAX_LINE_BYTES,
+    )
+    .await
     {
         Ok(line) => line,
         Err(err) => {
@@ -734,7 +759,13 @@ async fn serve_session(
         }
         "RECONNECT" => {
             let pairing_id = parts.next().unwrap_or("").to_string();
-            establish_trust(EstablishMode::Reconnect { pairing_id }, store, &mut stream, state).await
+            establish_trust(
+                EstablishMode::Reconnect { pairing_id },
+                store,
+                &mut stream,
+                state,
+            )
+            .await
         }
         _ => {
             let _ = stream.write_all(b"{\"type\":\"rejected\"}\n").await;
@@ -766,7 +797,11 @@ async fn serve_session(
         "设备报到：{}（互信会话已建立，来源 {}，{}）",
         device.model,
         peer_ip,
-        if resident { "免扫码重连" } else { "扫码配对" },
+        if resident {
+            "免扫码重连"
+        } else {
+            "扫码配对"
+        },
     ));
 
     // 登记下行通道：此后桌面事件（录制状态等）经 broadcast_line 推给伴侣端，
@@ -950,7 +985,10 @@ where
             (pubkey.to_string(), model, None)
         }
         EstablishMode::Reconnect { pairing_id } => {
-            let found = store.load().into_iter().find(|d| d.pairing_id == pairing_id);
+            let found = store
+                .load()
+                .into_iter()
+                .find(|d| d.pairing_id == pairing_id);
             match found {
                 Some(device) => {
                     let pubkey = device.pubkey_hex.clone();
@@ -1034,7 +1072,11 @@ where
 }
 
 /// 带超时读一行 JSON（10 秒）；失败原因写入事件流并返回 None。
-async fn read_json_line<L>(reader: &mut L, state: &PairingState, what: &str) -> Option<serde_json::Value>
+async fn read_json_line<L>(
+    reader: &mut L,
+    state: &PairingState,
+    what: &str,
+) -> Option<serde_json::Value>
 where
     L: tokio::io::AsyncBufRead + Unpin,
 {
@@ -1146,7 +1188,10 @@ mod tests {
     use tokio::io::AsyncBufReadExt as _;
 
     fn server_name() -> tokio_rustls::rustls::pki_types::ServerName<'static> {
-        tokio_rustls::rustls::pki_types::ServerName::try_from("mirrordock-companion.local".to_string()).unwrap()
+        tokio_rustls::rustls::pki_types::ServerName::try_from(
+            "mirrordock-companion.local".to_string(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1156,7 +1201,9 @@ mod tests {
         assert_eq!(a.len(), 16);
         assert_ne!(a, b);
         // base32 字母表（RFC 4648 无填充）：A-Z 与 2-7。
-        assert!(a.chars().all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c)));
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c)));
     }
 
     #[test]
@@ -1169,7 +1216,11 @@ mod tests {
         let sink = std::sync::Arc::clone(&received);
         state.set_event_hook(Arc::new(move |value: &serde_json::Value| {
             sink.lock().unwrap().push(
-                value.get("type").and_then(|t| t.as_str()).unwrap_or("").to_owned(),
+                value
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_owned(),
             );
         }));
         state.forward_event(&serde_json::json!({"type": "files_changed"}));
@@ -1297,8 +1348,8 @@ mod tests {
         sign_wrong_data: bool,
         encoding: SigEncoding,
     ) -> Option<String> {
-        use pkcs8::EncodePublicKey as _;
         use p256::ecdsa::signature::{SignatureEncoding, Signer};
+        use pkcs8::EncodePublicKey as _;
         use tokio::io::AsyncWriteExt;
 
         let tls = tls_connect(port, fingerprint).await;
@@ -1338,7 +1389,9 @@ mod tests {
             SigEncoding::Der => hex_lower(signature.to_der().to_vec().as_slice()),
         };
         write_half
-            .write_all(format!("{{\"type\":\"challenge_response\",\"sig\":\"{sig_hex}\"}}\n").as_bytes())
+            .write_all(
+                format!("{{\"type\":\"challenge_response\",\"sig\":\"{sig_hex}\"}}\n").as_bytes(),
+            )
             .await
             .unwrap();
         lines.next_line().await.ok().flatten()
@@ -1368,7 +1421,11 @@ mod tests {
         let rejected: serde_json::Value = serde_json::from_str(&rejected).unwrap();
         assert_eq!(rejected["type"], "rejected");
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(state.status().events.iter().any(|e| e.contains("挑战签名验证失败")));
+        assert!(state
+            .status()
+            .events
+            .iter()
+            .any(|e| e.contains("挑战签名验证失败")));
 
         // 正确签名：完整握手 + 统计流 + bye。
         let paired = match fresh_pair_client(
@@ -1395,13 +1452,19 @@ mod tests {
         let devices = PairedStore::new(&workdir).load();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].model, "POC-Test");
-        assert_eq!(devices[0].pairing_id, pairing_id["pairing_id"].as_str().unwrap());
+        assert_eq!(
+            devices[0].pairing_id,
+            pairing_id["pairing_id"].as_str().unwrap()
+        );
         let _ = std::fs::remove_dir_all(&workdir);
     }
 
     /// 读取身份指纹（测试辅助：指纹文件由 load_or_create 落盘）。
     fn fingerprint_of(dir: &std::path::Path) -> String {
-        std::fs::read_to_string(dir.join("identity.fp")).unwrap().trim().to_string()
+        std::fs::read_to_string(dir.join("identity.fp"))
+            .unwrap()
+            .trim()
+            .to_string()
     }
 
     /// 真机（Android Keystore）用 Java `SHA256withECDSA` 签名，输出 **DER** 编码，
@@ -1524,10 +1587,21 @@ mod tests {
         let loop_state = state.clone();
         let (_tx, rx) = oneshot::channel::<()>();
         tokio::spawn(async move {
-            run_accept_loop(listener, identity, "CORRECTTOKEN1234".into(), store, loop_state, rx, false).await;
+            run_accept_loop(
+                listener,
+                identity,
+                "CORRECTTOKEN1234".into(),
+                store,
+                loop_state,
+                rx,
+                false,
+            )
+            .await;
         });
 
-        let verifier = Arc::new(FpVerifier { expected_fp: fingerprint_of(&workdir) });
+        let verifier = Arc::new(FpVerifier {
+            expected_fp: fingerprint_of(&workdir),
+        });
         let config = rustls::ClientConfig::builder()
             .dangerous()
             .with_custom_certificate_verifier(verifier)
@@ -1536,32 +1610,56 @@ mod tests {
 
         // 错误 token。
         let tls = connector
-            .connect(server_name(), tokio::net::TcpStream::connect(format!("127.0.0.1:{port}")).await.unwrap())
+            .connect(
+                server_name(),
+                tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+                    .await
+                    .unwrap(),
+            )
             .await
             .unwrap();
         let (mut read_half, mut write_half) = tokio::io::split(tls);
-        write_half.write_all(b"MDP2 WRONGTOKEN00000\n").await.unwrap();
+        write_half
+            .write_all(b"MDP2 WRONGTOKEN00000\n")
+            .await
+            .unwrap();
         let mut buf = vec![0u8; 128];
         let n = tokio::time::timeout(std::time::Duration::from_secs(5), read_half.read(&mut buf))
             .await
             .unwrap()
             .unwrap();
         assert!(String::from_utf8_lossy(&buf[..n]).contains("rejected"));
-        assert!(state.status().events.iter().any(|e| e.contains("配对码校验失败")));
+        assert!(state
+            .status()
+            .events
+            .iter()
+            .any(|e| e.contains("配对码校验失败")));
 
         // 未知 pairing_id 的重连。
         let tls = connector
-            .connect(server_name(), tokio::net::TcpStream::connect(format!("127.0.0.1:{port}")).await.unwrap())
+            .connect(
+                server_name(),
+                tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+                    .await
+                    .unwrap(),
+            )
             .await
             .unwrap();
         let (mut read_half, mut write_half) = tokio::io::split(tls);
-        write_half.write_all(b"MDP2 RECONNECT UNKNOWN00000000\n").await.unwrap();
+        write_half
+            .write_all(b"MDP2 RECONNECT UNKNOWN00000000\n")
+            .await
+            .unwrap();
         let n = tokio::time::timeout(std::time::Duration::from_secs(5), read_half.read(&mut buf))
             .await
             .unwrap()
             .unwrap();
         assert!(String::from_utf8_lossy(&buf[..n]).contains("rejected"));
-        assert!(state.status().events.iter().any(|e| e.contains("未与本机配对")));
+        assert!(state
+            .status()
+            .events
+            .iter()
+            .any(|e| e.contains("未与本机配对")));
         let _ = std::fs::remove_dir_all(&workdir);
     }
 
@@ -1574,8 +1672,15 @@ mod tests {
         signing: &p256::ecdsa::SigningKey,
         ping_after_paired: bool,
     ) -> Option<String> {
-        reconnect_client_with_ping(port, fingerprint, pairing_id, signing, ping_after_paired, None)
-            .await
+        reconnect_client_with_ping(
+            port,
+            fingerprint,
+            pairing_id,
+            signing,
+            ping_after_paired,
+            None,
+        )
+        .await
     }
 
     /// [reconnect_client] 的可测版本：`ping_stamp` 非空时在心跳里带 `t` 字段，
@@ -1609,7 +1714,9 @@ mod tests {
         let signature: p256::ecdsa::Signature = signing.sign(nonce.as_slice());
         let sig_hex = hex_lower(signature.to_der().to_vec().as_slice());
         write_half
-            .write_all(format!("{{\"type\":\"challenge_response\",\"sig\":\"{sig_hex}\"}}\n").as_bytes())
+            .write_all(
+                format!("{{\"type\":\"challenge_response\",\"sig\":\"{sig_hex}\"}}\n").as_bytes(),
+            )
             .await
             .unwrap();
 
@@ -1663,42 +1770,77 @@ mod tests {
         loop_state.inner.lock().unwrap().resident = true;
         tokio::spawn(async move {
             // 常驻模式：没有 token（空串），RECONNECT-only。
-            run_accept_loop(listener, identity, String::new(), store, loop_state, rx, true).await;
+            run_accept_loop(
+                listener,
+                identity,
+                String::new(),
+                store,
+                loop_state,
+                rx,
+                true,
+            )
+            .await;
         });
 
         // ① 常驻通道拒绝一次性 token 首配（显式 rejected）。
-        let verifier = Arc::new(FpVerifier { expected_fp: fingerprint_of(&workdir) });
+        let verifier = Arc::new(FpVerifier {
+            expected_fp: fingerprint_of(&workdir),
+        });
         let config = rustls::ClientConfig::builder()
             .dangerous()
             .with_custom_certificate_verifier(verifier)
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
         let tls = connector
-            .connect(server_name(), tokio::net::TcpStream::connect(format!("127.0.0.1:{port}")).await.unwrap())
+            .connect(
+                server_name(),
+                tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+                    .await
+                    .unwrap(),
+            )
             .await
             .unwrap();
         let (mut read_half, mut write_half) = tokio::io::split(tls);
-        write_half.write_all(b"MDP2 SOMETOKEN12345678\n").await.unwrap();
+        write_half
+            .write_all(b"MDP2 SOMETOKEN12345678\n")
+            .await
+            .unwrap();
         let mut buf = vec![0u8; 128];
         let n = tokio::time::timeout(std::time::Duration::from_secs(5), read_half.read(&mut buf))
             .await
             .unwrap()
             .unwrap();
         assert!(String::from_utf8_lossy(&buf[..n]).contains("rejected"));
-        assert!(state.status().events.iter().any(|e| e.contains("常驻通道只接受已配对设备")));
+        assert!(state
+            .status()
+            .events
+            .iter()
+            .any(|e| e.contains("常驻通道只接受已配对设备")));
 
         // ② 台账内设备 RECONNECT 免扫码重连成功。
-        let paired = reconnect_client(port, &fingerprint_of(&workdir), "RESIDENTTEST0001", &signing, false)
-            .await
-            .expect("RECONNECT 必须成功");
+        let paired = reconnect_client(
+            port,
+            &fingerprint_of(&workdir),
+            "RESIDENTTEST0001",
+            &signing,
+            false,
+        )
+        .await
+        .expect("RECONNECT 必须成功");
         let paired: serde_json::Value = serde_json::from_str(&paired).unwrap();
         assert_eq!(paired["type"], "paired_ok");
         assert_eq!(paired["pairing_id"], "RESIDENTTEST0001");
 
         // ③ 心跳：paired 后发 ping，服务端回 pong。
-        let pong = reconnect_client(port, &fingerprint_of(&workdir), "RESIDENTTEST0001", &signing, true)
-            .await
-            .expect("心跳会话必须成功");
+        let pong = reconnect_client(
+            port,
+            &fingerprint_of(&workdir),
+            "RESIDENTTEST0001",
+            &signing,
+            true,
+        )
+        .await
+        .expect("心跳会话必须成功");
         let pong: serde_json::Value = serde_json::from_str(&pong).unwrap();
         assert_eq!(pong["type"], "pong");
         // 旧版 ping（不带 t）不得被回包带出时间戳字段，否则会误导伴侣端算 RTT。
@@ -1765,7 +1907,16 @@ mod tests {
         let loop_state = state.clone();
         let (_tx, rx) = oneshot::channel::<()>();
         tokio::spawn(async move {
-            run_accept_loop(listener, identity, String::new(), store, loop_state, rx, true).await;
+            run_accept_loop(
+                listener,
+                identity,
+                String::new(),
+                store,
+                loop_state,
+                rx,
+                true,
+            )
+            .await;
         });
 
         // 客户端保持会话，同时读服务端推送。先完整走完 RECONNECT 握手
@@ -1783,23 +1934,35 @@ mod tests {
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
         assert_eq!(challenge["type"], "challenge");
         use p256::ecdsa::signature::{SignatureEncoding, Signer};
-        let sig: p256::ecdsa::Signature = signing.sign(hex_decode(challenge["nonce"].as_str().unwrap()).unwrap().as_slice());
+        let sig: p256::ecdsa::Signature = signing.sign(
+            hex_decode(challenge["nonce"].as_str().unwrap())
+                .unwrap()
+                .as_slice(),
+        );
         write_half
-            .write_all(format!("{{\"type\":\"challenge_response\",\"sig\":\"{}\"}}\n", hex_lower(sig.to_der().to_vec().as_slice())).as_bytes())
+            .write_all(
+                format!(
+                    "{{\"type\":\"challenge_response\",\"sig\":\"{}\"}}\n",
+                    hex_lower(sig.to_der().to_vec().as_slice())
+                )
+                .as_bytes(),
+            )
             .await
             .unwrap();
         let paired_line = lines.next_line().await.unwrap().unwrap();
         assert!(paired_line.contains("paired_ok"), "got {paired_line}");
 
         assert!(state.broadcast_line("{\"type\":\"recording\",\"active\":true}"));
-        let pushed = match tokio::time::timeout(std::time::Duration::from_secs(10), lines.next_line()).await {
-            Ok(Ok(Some(line))) => line,
-            other => {
-                eprintln!("推送读取结果：{other:?}");
-                eprintln!("服务端事件流：{:#?}", state.status().events);
-                panic!("必须收到服务端推送");
-            }
-        };
+        let pushed =
+            match tokio::time::timeout(std::time::Duration::from_secs(10), lines.next_line()).await
+            {
+                Ok(Ok(Some(line))) => line,
+                other => {
+                    eprintln!("推送读取结果：{other:?}");
+                    eprintln!("服务端事件流：{:#?}", state.status().events);
+                    panic!("必须收到服务端推送");
+                }
+            };
         assert!(pushed.contains("\"recording\""), "got {pushed}");
         let _ = std::fs::remove_dir_all(&workdir);
     }
@@ -1842,7 +2005,16 @@ mod tests {
         let (_tx, rx) = oneshot::channel::<()>();
         loop_state.inner.lock().unwrap().resident = true;
         tokio::spawn(async move {
-            run_accept_loop(listener, identity, String::new(), store, loop_state, rx, true).await;
+            run_accept_loop(
+                listener,
+                identity,
+                String::new(),
+                store,
+                loop_state,
+                rx,
+                true,
+            )
+            .await;
         });
 
         // RECONNECT 握手（与 broadcast 测试同构），然后上行一条通知。
@@ -1857,8 +2029,11 @@ mod tests {
         let challenge: serde_json::Value =
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
         use p256::ecdsa::signature::{SignatureEncoding, Signer};
-        let sig: p256::ecdsa::Signature = signing
-            .sign(hex_decode(challenge["nonce"].as_str().unwrap()).unwrap().as_slice());
+        let sig: p256::ecdsa::Signature = signing.sign(
+            hex_decode(challenge["nonce"].as_str().unwrap())
+                .unwrap()
+                .as_slice(),
+        );
         write_half
             .write_all(
                 format!(
@@ -1885,15 +2060,14 @@ mod tests {
         // tokio-rustls 的写可能滞留在会话缓冲，不 flush 数据不落 TCP。
         write_half.flush().await.unwrap();
 
-        let received = match tokio::time::timeout(std::time::Duration::from_secs(10), hook_rx.recv())
-            .await
-        {
-            Ok(v) => v.expect("钩子通道未关闭"),
-            Err(_) => {
-                eprintln!("服务端事件流：{:#?}", state.status().events);
-                panic!("钩子必须收到通知");
-            }
-        };
+        let received =
+            match tokio::time::timeout(std::time::Duration::from_secs(10), hook_rx.recv()).await {
+                Ok(v) => v.expect("钩子通道未关闭"),
+                Err(_) => {
+                    eprintln!("服务端事件流：{:#?}", state.status().events);
+                    panic!("钩子必须收到通知");
+                }
+            };
         assert_eq!(received["type"], "notification");
         assert_eq!(received["title"], "机密标题");
         assert_eq!(received["pkg"], "com.example.chat");
@@ -1903,7 +2077,9 @@ mod tests {
         let events = state.status().events;
         assert!(events.iter().any(|e| e.contains("伴侣端转来一条手机通知")));
         assert!(
-            events.iter().all(|e| !e.contains("机密标题") && !e.contains("机密内容")),
+            events
+                .iter()
+                .all(|e| !e.contains("机密标题") && !e.contains("机密内容")),
             "通知内容不得进入事件流：{events:#?}"
         );
         let _ = std::fs::remove_dir_all(&workdir);
@@ -1930,7 +2106,9 @@ mod tests {
             if fp == self.expected_fp {
                 Ok(rustls::client::danger::ServerCertVerified::assertion())
             } else {
-                Err(rustls::Error::General("服务器指纹不匹配（疑似中间人）".into()))
+                Err(rustls::Error::General(
+                    "服务器指纹不匹配（疑似中间人）".into(),
+                ))
             }
         }
 
