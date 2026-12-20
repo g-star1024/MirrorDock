@@ -2489,7 +2489,22 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **CI Run 50506811357 windows-x64 失败根因**：build log 末尾报错 `failed to bundle project: 'optional pre-release identifier in app version must be numeric-only and cannot be greater than 65535 for msi target'` — WiX MSI 硬约束 `Version` 字段四段必须全部为纯数字且每段 ≤ 65535，`0.4.72-beta` 的 `-beta` 是非数字，打包器直接拒绝。macOS dmg / Linux deb / AppImage 都接受 semver 预发布后缀，**只有 MSI 卡这一条**。
 - **修复**：在 `build.yml` 的 `package` matrix 里，`构建安装包` 步骤之前插入 Windows-only 的 `Windows MSI 版本净化`步骤（`if: matrix.platform == 'windows-latest'`），用 Python 把 `src-tauri/tauri.conf.json` 的 `version` 从 `0.4.72-beta` 裁掉预发布后缀变成 `0.4.72`。macOS / Linux runner 不执行这个步骤，原生保持 `-beta`。
 - **本地验证**：脚本在 macOS 上跑通（模拟 `0.4.72-beta → 0.4.72`，还原后版本号正确）；`pnpm exec tsc --noEmit` 0 / `cargo clippy -D warnings` 0 / YAML 语法检查通过。
-- **commit + push**：`fix(ci): scrub -beta suffix for Windows MSI (X10-246)` 推到 `main`（`f00468c`）。手动 `gh workflow run build --ref refs/tags/v0.4.72-beta` 触发完整重新打包（Run **50609398495**，sha=d4133b4，2026-12-20 排队中）。
+- **修复方案迭代（两败两胜）**：
+  1. **第一次 CI（Run 50609398495）失败** — `gh workflow run build --ref refs/tags/v0.4.72-beta` 时 tag 还指向旧 commit `d4133b4`（build.yml 修复在 `f00468c`），CI checkout 出来的 build.yml 里根本没有 X10-246 步骤 → 旧 MSI 错误复现。**根因**：手动触发用了 tag ref，但没先快进 tag。
+  2. **快进 tag → 第二次 CI（Run 50610633110）失败** — tag 已快进到 `da78c38`，X10-246 Python heredoc 步骤确实执行了，但 **Windows Git Bash 的 cp1252 charmap 编码炸了**：`UnicodeEncodeError: 'charmap' codec can't encode character '\u2192' in position 27`（heredoc 里的 `→` 箭头 Python print 时触发）。CI step summary 里直接显示 `[failure] Windows MSI 版本净化`。
+  3. **第三次 CI（Run 50611221732）进行中** — 把 Python heredoc 换成**纯 bash + grep -o + cut -d'-' -f1 + sed -i**（无任何 Unicode 字符），YAML `shell: bash` 在 Windows Git Bash 和 Linux bash 都兼容。tag 第二次快进到 `8f8fe0f`。运行中（macOS x64 / arm64 / Linux / Windows 全四平台 in_progress）。
+- **最终修复 build.yml 片段**（纯 POSIX bash + sed，跨平台）：
+  ```bash
+  RAW=$(grep -o '"version": "[^"]*"' src-tauri/tauri.conf.json | head -1 | sed 's/"version": "\(.*\)"/\1/')
+  BASE=$(echo "$RAW" | cut -d'-' -f1)
+  if [ "$BASE" != "$RAW" ]; then
+    sed -i.bak "s/\"version\": \"$RAW\"/\"version\": \"$BASE\"/" src-tauri/tauri.conf.json
+    echo "[X10-246] MSI: $RAW -> $BASE"
+  fi
+  ```
+- **本地验证**：macOS 上手动跑 `grep -o ... | cut ... | sed -i.bak` → `0.4.72-beta → 0.4.72 → 还原` 全通（BSD sed 兼容 `-i.bak`）；`pnpm exec tsc --noEmit` 0；YAML 语法 OK。
+- **Windows MSI 已知坑位**：macOS BSD `grep -P` 不支持，Windows Git Bash GNU grep 支持；`->` ASCII 替代 `→` 避免 charmap；tag 必须先快进再 workflow_dispatch 或直接触发 `push tags` 事件。
+- **commit 链**：`f00468c`（第一次 Python 方案，tag 没更新 → CI 没执行）→ `da78c38`（第二次 Python 方案，tag 快进 → UnicodeEncodeError）→ `8f8fe0f`（第三次 sed 方案，tag 再快进 → Run 50611221732 进行中）。
 
 ## X10-247 真机 P3.3/P3.4 scrcpy H.265 全链路端到端验证（2026-12-20，完成）
 
