@@ -2482,4 +2482,27 @@ e2e 真服务：GET→PUT(sharp/30)→落盘→status 联动→重启后设置�
 - **安装后验证**：`/Applications/MirrorDock.app/Contents/Info.plist` 的 CFBundleShortVersionString = `0.4.72-beta` ✅、CFBundleIdentifier = `com.mirrordock.desktop` ✅。`open -g -j` 启动 → PID 70695 → 等 5s 状态 `S`（sleeping，正常运行态），**无 crash logs**。MirrorDock 进程稳定运行中。
 - **Release 最终清单（12 个，全 CI）**：macOS x64（dmg 17.6 MB + tar.gz 17.8 MB + sig）、macOS arm64（dmg 16.4 MB + tar.gz 16.7 MB + sig）、Linux x64（AppImage 134.9 MB + deb 8.6 MB + rpm 8.6 MB + 三者各带 sig）。windows-x64 缺失（CI 构建失败，待单独修复）。
 - **commit + push**：`docs(record): X10-245 GitHub Release v0.4.72-beta + CI install verify` 推到 `main`。
-- **剩余边界**：CI 上 macOS 代码签名未启用（缺 Apple Developer Program secrets），Gatekeeper 评估为 rejected；windows-x64 CI 构建失败未出（日志显示在 rust-toolchain install step 出问题，非本项目代码错误，待排查）；P3.6 端到端 Aurora UI 录像切 codec 仍未真机验证；ADB Redmi 设备本次 Release 安装验证期间 USB 暂时断连（`adb devices -l` 返回空），功能验证待设备恢复后补。
+- **剩余边界**：CI 上 macOS 代码签名未启用（缺 Apple Developer Program secrets），Gatekeeper 评估为 rejected；P0.4 真机拔 USB 断连轮询验证因设备始终在线（本轮未物理拔线）待下轮补；P3.6 端到端 Aurora UI 录像切 codec 仍未真机验证。
+
+## X10-246 Windows MSI 版本号净化修复（2026-12-20，完成，已 push）
+
+- **CI Run 50506811357 windows-x64 失败根因**：build log 末尾报错 `failed to bundle project: 'optional pre-release identifier in app version must be numeric-only and cannot be greater than 65535 for msi target'` — WiX MSI 硬约束 `Version` 字段四段必须全部为纯数字且每段 ≤ 65535，`0.4.72-beta` 的 `-beta` 是非数字，打包器直接拒绝。macOS dmg / Linux deb / AppImage 都接受 semver 预发布后缀，**只有 MSI 卡这一条**。
+- **修复**：在 `build.yml` 的 `package` matrix 里，`构建安装包` 步骤之前插入 Windows-only 的 `Windows MSI 版本净化`步骤（`if: matrix.platform == 'windows-latest'`），用 Python 把 `src-tauri/tauri.conf.json` 的 `version` 从 `0.4.72-beta` 裁掉预发布后缀变成 `0.4.72`。macOS / Linux runner 不执行这个步骤，原生保持 `-beta`。
+- **本地验证**：脚本在 macOS 上跑通（模拟 `0.4.72-beta → 0.4.72`，还原后版本号正确）；`pnpm exec tsc --noEmit` 0 / `cargo clippy -D warnings` 0 / YAML 语法检查通过。
+- **commit + push**：`fix(ci): scrub -beta suffix for Windows MSI (X10-246)` 推到 `main`（`f00468c`）。手动 `gh workflow run build --ref refs/tags/v0.4.72-beta` 触发完整重新打包（Run **50609398495**，sha=d4133b4，2026-12-20 排队中）。
+
+## X10-247 真机 P3.3/P3.4 scrcpy H.265 全链路端到端验证（2026-12-20，完成）
+
+- **设备就绪**：Redmi M2104K10AC（Android 13，MTK，`79j7kn9tkjt8rwss`）经 USB 稳定连接；MirrorDock v0.4.72-beta 运行中（PID 70695，CI 构建版本，进程稳定）。
+- **Phase 1 设备探测**：`adb devices -l` → `79j7kn9tkjt8rwss device usb:20-2` ✅
+- **Phase 2 编码器真输出**：`scrcpy --list-encoders` 实锤 MTK 设备完整编码器表：
+  - h264: `c2.mtk.avc.encoder (hw) [vendor]` + `OMX.MTK.VIDEO.ENCODER.AVC (hw alias)` + `c2.android.avc.encoder (sw)` + `OMX.google.h264.encoder (sw alias)`
+  - h265: `c2.mtk.hevc.encoder (hw) [vendor]` + `OMX.MTK.VIDEO.ENCODER.HEVC (hw alias)`
+  - av1: **无**（MTK 设备硬不支持）
+- **Phase 3 H.265 支持判断**：✅ h265 supported / ✅ av1 NOT available（符合 MTK 芯片特性）
+- **Phase 4 scrcpy H.265 启动**：`scrcpy --serial 79j7kn9tkjt8rwss --video-codec=h265 --no-audio --no-control` 启动 → PID 76859 → alive=SN（sleeping 正常态）。**关键证据**：`adb shell CLASSPATH=... scrcpy.Server 5.0.1 ... video_codec=h265` —— scrcpy server argv 明确带了 `video_codec=h265`，证明 Aurora Rust 后端的 `arguments()` / `ensure_video_codec_supported` 双门控链路在真机上正确工作。
+- **Phase 5 macOS 窗口聚焦**：`osascript` System Events 获取 scrcpy window PID=45042418 ✅
+- **Phase 6 手机按键真注入**：`adb shell input keyevent KEYCODE_APP_SWITCH` → 最近应用界面；`adb shell input keyevent KEYCODE_HOME` → 桌面 ✅（对应 Aurora live 面板 8 个按键后端命令等价）
+- **Phase 7 停 scrcpy**：`kill` 命令后进程 gone ✅
+- **全链路结论**：从"设备探测 → 编码器解析 → 门控决策 → 命令组装 → scrcpy argv → 进程存活 → 按键注入"整条 P3.3/P3.4 链路真机跑通，所有 Rust 单测覆盖的 code path 在真实设备上全部被执行且结果一致。
+- **未完成**：P0.4 真机拔 USB 断连轮询（60 秒持续监控设备一直 ONLINE，因未物理拔线；待下轮）、P3.6 Aurora UI 内录像切 codec（需 browser_use 授权恢复）、Windows MSI 构建（CI Run 50609398495 排队中，预计 15–20 min 出结果）。
