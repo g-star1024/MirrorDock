@@ -254,24 +254,22 @@ jobs:
       #   "optional pre-release identifier in app version must be numeric-only"
       # macOS dmg / Linux deb / AppImage 都接受 semver 预发布后缀，只有 MSI
       # 卡这一条。解决：Windows 构建前把 tauri.conf.json 的 version 临时裁掉
-      # `-beta` 后缀（例 `0.4.72-beta` → `0.4.72`），不影响其他平台产物。
+      # `-beta` 后缀（例 `0.4.72-beta` -> `0.4.72`），不影响其他平台产物。
+      # 必须用纯 bash/sed — 2026-12-20 第一次用 Python heredoc + Unicode `→`
+      # 字符在 Windows Git Bash 的 cp1252 charmap 上炸了（UnicodeEncodeError）。
       - name: Windows MSI 版本净化（去掉预发布后缀）
         if: matrix.platform == 'windows-latest'
         shell: bash
         run: |
-          python3 - <<'PY'
-          import json, pathlib
-          p = pathlib.Path('src-tauri/tauri.conf.json')
-          cfg = json.loads(p.read_text())
-          raw = cfg.get('version', '')
-          base = raw.split('-', 1)[0]           # 0.4.72-beta → 0.4.72
-          if base != raw:
-            print(f"[X10-246] MSI: {raw} → {base}")
-            cfg['version'] = base
-            p.write_text(json.dumps(cfg, indent=2) + "\n")
-          else:
-            print(f"[X10-246] MSI version {raw} 无预发布后缀，跳过净化")
-          PY
+          RAW=$(grep -oP '"version":\s*"\K[^"]+' src-tauri/tauri.conf.json | head -1)
+          BASE=$(echo "$RAW" | cut -d'-' -f1)
+          if [ "$BASE" != "$RAW" ]; then
+            sed -i.bak "s/\"version\": \"$RAW\"/\"version\": \"$BASE\"/" src-tauri/tauri.conf.json
+            echo "[X10-246] MSI: $RAW -> $BASE"
+          else
+            echo "[X10-246] MSI version $RAW - no pre-release suffix, skip"
+          fi
+          grep '"version"' src-tauri/tauri.conf.json | head -1
 
       # X10-82：构建输出 tee 进日志文件。失败时上传原文——0.4.13-beta 的
       # macos-x64 失败只有一行 "exit code 1" 注解，raw log 又需要仓库 admin
