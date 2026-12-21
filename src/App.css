@@ -116,9 +116,8 @@ h2 { margin-bottom: 0; font-size: 19px; letter-spacing: -.01em; }
 
 .content {
   display: block;
-  width: min(960px, 100% - 48px);
-  margin-inline: auto;
-  padding: 26px 0 60px;
+  width: min(960px, 100%);
+  padding: 26px 24px 60px;
 }
 
 /* 面板常驻渲染、由导航控制显隐：切换页签不丢失任何输入状态。 */
@@ -680,11 +679,14 @@ button, input, select { font-family: inherit; }
 .tree-device small { margin-inline-start: auto; color: var(--muted); font-size: 10px; white-space: nowrap; flex: none; }
 .side-nav { display: grid; gap: 3px; }
 .side-nav .nav-item { padding: 8px 11px; border-radius: var(--radius-sm); }
-.main-area { min-width: 0; overflow-y: auto; }
+.main-area { min-width: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .main-area .topbar { display: none; }
 /* X10-147：放宽内容上限——窗口放大时内容跟随放大；左右留 24px 呼吸边距（不贴边）。
-   X10-148：页头自带 12px 下内边距，这里只补 6px，避免头与正文间隔过大。 */
-.content { width: min(1600px, 100% - 48px); margin-inline: auto; padding: 6px 0 48px; }
+   X10-148：页头自带 12px 下内边距，这里只补 6px，避免头与正文间隔过大。
+   X10-248：scrollbar-gutter stable + main-area 预留 gutter，避免 scrollbar 出现/消失时
+   内容宽度跳变导致 content 居中偏移 = 肉眼抖动；去掉 .content 里 margin-inline:auto，
+   改用 padding-inline 预留两边呼吸区，配合 scrollbar-gutter 一起彻底消除 shift。 */
+.content { width: min(1600px, 100%); padding: 6px 24px 48px; }
 
 .right-rail { display: grid; align-content: start; gap: 12px; padding: 14px 12px; overflow-y: auto; border-left: 1px solid var(--line); background: var(--surface); }
 .rail-card { padding: 13px; border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
@@ -788,6 +790,7 @@ button, input, select { font-family: inherit; }
 .assistant-block-head span { color: var(--muted); font-size: 10.5px; }
 .assistant-device-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .assistant-tool-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); gap: 10px; }
+.assistant-tool-grid > *, .assistant-device-grid > * { min-width: 0; }
 .assistant-tool-card, .assistant-device-tile {
   display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px;
   border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); text-align: left; cursor: pointer;
